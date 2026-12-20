@@ -107,6 +107,62 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
+      - name: Verify the stage gates are monotonic
+        run: |
+          set -euo pipefail
+          # A stale gate silently skips a step and the next one fails with a
+          # confusing message ("no configuration", "Missing component"). Assert
+          # every gate lists all stages at or after its own before doing 70
+          # minutes of compiling.
+          python3 - <<'PY'
+          import re, sys
+          import yaml
+          ORDER = ['deps','preflight','base','kernel','dtb','menu','inputs','validate','iphone','diagnostic','clt']
+          PREFIX = [
+              ('Rebuild logs/k70-preflight.log', 'preflight'),
+              ('Build the reference package and UEFI firmware', 'base'),
+              ('Build the reference native-only kernel', 'kernel'),
+              ('Rebuild build/dt/vermeer.dtb', 'dtb'),
+              ('Rebuild build/reference/vermeer-menu-only.reference.img', 'menu'),
+              ('Fetch the pinned iPhone18,3 24A446 components', 'inputs'),
+              ('Run tools/target.py', 'inputs'),
+              ('Run tools/validate.py', 'validate'),
+              ('Build the v57ap native kernel', 'iphone'),
+              ('Build the diagnostic kernel', 'diagnostic'),
+              ('Build the CLT LTO reference kernel', 'clt'),
+          ]
+          doc = yaml.safe_load(open('.github/workflows/rebuild-validate-inputs.yml', encoding='utf-8'))
+          steps = doc['jobs']['rebuild']['steps']
+          bad = 0
+          seen = set()
+          for s in steps:
+              name, cond = s.get('name', ''), s.get('if')
+              if not cond or cond == 'always()':
+                  continue
+              stage = next((st for pre, st in PREFIX if name.startswith(pre)), None)
+              if stage is None:
+                  print('UNKNOWN STEP WITH A GATE:', name)
+                  bad += 1
+                  continue
+              m = re.search(r"fromJSON\('(\[[^\]]*\])'\)", cond)
+              if not m:
+                  print('UNPARSEABLE GATE:', name, cond)
+                  bad += 1
+                  continue
+              listed = re.findall(r'"([^"]+)"', m.group(1))
+              want = ORDER[ORDER.index(stage):]
+              if listed != want:
+                  print(f'GATE MISMATCH {name}: has {listed}, want {want}')
+                  bad += 1
+              seen.add(stage)
+          missing = [st for _, st in PREFIX if st not in seen]
+          if missing:
+              print('STAGES WITH NO GATED STEP:', sorted(set(missing)))
+              bad += 1
+          print('gates checked:', len(seen), 'problems:', bad)
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Create the working directories the tools write into
         run: |
           set -euo pipefail
@@ -156,7 +212,7 @@ jobs:
           exit 0
 
       - name: Rebuild logs/k70-preflight.log (reference OS patch plan)
-        if: contains(fromJSON('["preflight","base","kernel","dtb","menu","inputs","validate","iphone"]'), inputs.stop_after)
+        if: contains(fromJSON('["preflight","base","kernel","dtb","menu","inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p logs
