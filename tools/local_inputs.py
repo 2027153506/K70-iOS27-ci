@@ -395,10 +395,24 @@ def main():
     live_src = capture / 'live.dtb'
     live_sha = double_read(live_src, v)
     shutil.copy2(live_src, handset / 'live.dtb')
+    # readback.json 需要两个字段：vermeer_map.inputs() 读 'fdt'，
+    # verify_stock.merge() 读 'readback'（上游 PROBE 脚本的原始文本格式）。
+    readback_text = (f'BOARD ro.boot.dtb_idx {dtb_idx}\n'
+                     f'BOARD ro.boot.dtbo_idx {dtbo_idx}\n'
+                     f'BOARD ro.boot.hwversion {props["ro.boot.hwversion"]}\n'
+                     f'BOARD ro.boot.hwlevel {props["ro.boot.hwlevel"]}\n'
+                     f'BOARD ro.boot.hwc {props["ro.boot.hwc"]}\n')
     (handset / 'readback.json').write_text(json.dumps(
         {'fdt': live_sha, 'dtb_idx': dtb_idx, 'dtbo_idx': dtbo_idx,
          'build': VERSION, 'active_slot': ACTIVE_SLOT,
-         'route': 'local-extract'}, indent=2) + '\n')
+         'route': 'local-extract', 'readback': readback_text}, indent=2) + '\n')
+
+    # verify_stock.local_copies() 的手机端哈希基线。
+    (folder / 'phone-baseline.json').write_text(json.dumps(
+        {'os': VERSION, 'active_slot': ACTIVE_SLOT, 'route': 'local-extract',
+         'captured': props['ro.build.version.incremental'],
+         'images': {k: {'bytes': v['bytes'], 'sha256': v['sha256']}
+                    for k, v in images.items()}}, indent=2, ensure_ascii=False) + '\n')
 
     L = Fdt((handset / 'live.dtb').read_bytes()).nodes()
     S = Fdt(merged).nodes()

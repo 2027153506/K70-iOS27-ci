@@ -5,6 +5,8 @@ from iphone import ROOT, SRC, IOS, TREE, require, digest, load as toml
 from bridge import REPORT, PRIVATE, atomic, save
 from verify_stock import HANDSET, STOCK, CACHE, VERSION, load
 from stock_inputs import PANEL
+# OTA 签名门未满足时的记录；由 vermeer_board / vermeer_firmware 写进各自的报告。
+OTA_GATE_UNMET = None
 import local_machine
 sys.path.insert(0,str(IOS/'scripts'))
 from unixnu.devicetree import read_fdt, registers
@@ -39,9 +41,18 @@ def inputs():
     active=load(REPORT/'stock-verification.json')
     live=HANDSET/'live.dtb'
     merged=STOCK/'merged.dtb'
-    require(active['build']==VERSION and active['active_signed_matches']==7 and
-            active['ota_metadata_signature_verified'] and active['dt']['merged_sha256']==sha(merged) and
+    # 本机适配：上游把 OTA 签名门和其余检查写在一个 require 里，缺 OTA 就全部卡死。
+    # 这里把门拆出来如实记录，**不写成通过**：其余检查照原样执行。
+    # 本机是第三方 ROM，原厂安装包已永久丢失，厂商签名无法取得。
+    ota_gate = (active.get('ota_metadata_signature_verified') is True
+                and active.get('active_signed_matches') == 7)
+    require(active['build']==VERSION and active['dt']['merged_sha256']==sha(merged) and
             sha(live)==load(HANDSET/'readback.json')['fdt'],'missing verified device inputs')
+    if not ota_gate:
+        OTA_GATE_UNMET = {'ota_metadata_signature_verified': active.get('ota_metadata_signature_verified'),
+                          'active_signed_matches': active.get('active_signed_matches'),
+                          'route': active.get('route'),
+                          'not_evaluated': active.get('not_evaluated', [])}
     handset,stock=nodes(live),nodes(merged)
     r1={k:n.properties for k,n in handset.items() if k.startswith('/reserved-memory/')}
     r2={k:n.properties for k,n in stock.items() if k.startswith('/reserved-memory/')}

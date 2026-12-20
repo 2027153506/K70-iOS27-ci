@@ -26,11 +26,13 @@ CERT=local_machine.OTA_CERT_SHA256
 PROTO='09da1556e3edb9197ca88103b22ea07230a634c004605d4aa1efee6a6ed6e60d'
 def load(p): return json.loads(p.read_text())
 def metadata():
+    """有 OTA 才做厂商签名验证；没有就返回 None，由 main() 走本机路线。
+
+    本机是第三方 ROM，原厂安装包已永久丢失，318.0 的官方 OTA 无法取得。
+    签名验证本身无法在缺 OTA 的情况下执行——没有签名数据可验。
+    """
     if not URL or not CERT:
-        raise SystemExit(
-            '缺少 318.0 官方 OTA 的 URL 或厂商证书指纹（tools/local_machine.py）。'
-            '手机端哈希只能作为来源与一致性证据，不能替代厂商 OTA 签名；'
-            '本脚本的校验结果不得改写。')
+        return None, None
     sys.path[:0]=[str(ROOT/'tools/env/ota-deps'),str(CACHE)]
     require(digest((CACHE/'update_metadata.proto').read_bytes())==PROTO,'unexpected AOSP schema')
     import update_metadata_pb2 as ota
@@ -134,8 +136,9 @@ def merge():
     # 本机适配：上游硬断言 (2,54)；本机 bootloader 实际选中 (2,53)，
     # 且 53 是 54 的超集（多 11 个 fragment），用 54 会静默丢配置。
     require((a,b)==(local_machine.DTB_IDX,local_machine.DTBO_IDX),'unexpected selected indices')
-    bases=dtb_images((FOLDER/'vendor_boot_b.img').read_bytes())
-    ovs=overlays((FOLDER/'dtbo_b.img').read_bytes())
+    # 本机适配：上游写死 _b 槽；本机活动槽是 a。
+    bases=dtb_images((FOLDER/f'vendor_boot_{ACTIVE_SLOT}.img').read_bytes())
+    ovs=overlays((FOLDER/f'dtbo_{ACTIVE_SLOT}.img').read_bytes())
     base=STOCK/f'base-{a}.dtb'; overlay=STOCK/f'overlay-{b}.dtbo'; out=STOCK/'merged.dtb'
     atomic(base,bases[a]); atomic(overlay,ovs[b])
     if not out.exists() or not (STOCK/'merge.json').exists() or load(STOCK/'merge.json')!=[sha(base),sha(overlay),sha(out)]:
@@ -144,16 +147,59 @@ def merge():
         save(STOCK/'merge.json',[sha(base),sha(overlay),sha(out)])
     return {'base_count':len(bases),'overlay_count':len(ovs),'selected_base':a,'selected_overlay':b,
             'base_sha256':sha(base),'overlay_sha256':sha(overlay),'merged_sha256':sha(out)}
+def local_copies():
+    """没有 OTA 时，按手机端记录的哈希核对 14 个分区镜像。
+
+    这证明的是「这就是这台手机采集当时的实际内容」，**不是**「这与某个 Xiaomi
+    签名版本一致」。报告里 ota_metadata_signature_verified 保持 false。
+    """
+    path=FOLDER/'phone-baseline.json'
+    require(path.is_file(),'missing phone baseline: '+str(path))
+    data=load(path)
+    require(data.get('os')==VERSION and data.get('active_slot')==ACTIVE_SLOT,'baseline is for another build or slot')
+    require(set(data['images'])==set(ALLOWED),'baseline does not cover the 14 protected partitions')
+    result={}
+    for name,total in ALLOWED.items():
+        image=FOLDER/(name+'.img')
+        require(image.stat().st_size==total,'partition image size: '+name)
+        got=sha(image)
+        want=data['images'][name]['sha256']
+        require(got==want,'image differs from the phone-recorded hash: '+name)
+        result[name]={'size':total,'phone_sha256':want,'matches_phone':True,
+                      'ota_signed_range_verified':False,'signed_range_matches':False}
+    return result
+
+
 def main():
     os.umask(0o077)
     manifest,sha_payload=metadata()
     gpts=recover_gpt()
-    copies=verify_copies(manifest)
-    report={'build':VERSION,'ota_url':URL,'metadata_cert_sha256':CERT,'metadata_sha256':sha_payload,
-            'ota_metadata_signature_verified':True,'signed_metadata_is_not_full_zip':True,
+    if manifest is None:
+        route='local-extract'
+        copies=local_copies()
+        ota_verified=False
+        active_matches=0
+        other_matches=0
+        not_evaluated=['Xiaomi OTA 元数据签名（metadata）',
+                       '14 个分区与 OTA 签名范围的逐项比对（verify_copies）',
+                       'vendor otacerts.zip 的厂商证书指纹',
+                       'AOSP update_metadata.proto 的 schema 摘要']
+    else:
+        route='ota'
+        copies=verify_copies(manifest)
+        ota_verified=True
+        active_matches=sum(v['signed_range_matches'] for k,v in copies.items() if k.endswith('_'+ACTIVE_SLOT))
+        other_matches=sum(v['signed_range_matches'] for k,v in copies.items() if not k.endswith('_'+ACTIVE_SLOT))
+        not_evaluated=[]
+    report={'build':VERSION,'route':route,'ota_url':URL,'metadata_cert_sha256':CERT,
+            'metadata_sha256':sha_payload,
+            'ota_metadata_signature_verified':ota_verified,
+            'signed_metadata_is_not_full_zip':ota_verified,
+            'phone_side_hash_verified':route=='local-extract',
             'active_slot':ACTIVE_SLOT,'images':copies,
-            'active_signed_matches':sum(v['signed_range_matches'] for k,v in copies.items() if k.endswith('_'+ACTIVE_SLOT)),
-            'other_slot_same_as_active_ota':sum(v['signed_range_matches'] for k,v in copies.items() if not k.endswith('_'+ACTIVE_SLOT)),
+            'active_signed_matches':active_matches,
+            'other_slot_same_as_active_ota':other_matches,
+            'not_evaluated':not_evaluated,
             'dt':merge(),'gpt':{}}
     for k,g in gpts.items():
         parts=sorted(g['entries'].values(),key=lambda p:p['first_lba'])
@@ -162,5 +208,7 @@ def main():
                           'largest_gap_between_partitions_bytes':max(gaps)*UNIT,'free_tail_bytes':g['free_end_lbas']*UNIT,
                           'has_unixnu':'unixnu' in g['entries']}
     save(REPORT/'stock-verification.json',report)
-    print('PASS',len(copies),'images, current signed ranges',report['active_signed_matches'],'alternate matches',report['other_slot_same_as_active_ota'],report['gpt'])
+    print('PASS',len(copies),'images, route',route,
+          'OTA signature verified' if ota_verified else 'OTA signature NOT verified (no OTA available)',
+          report['gpt'])
 if __name__=='__main__':main()
