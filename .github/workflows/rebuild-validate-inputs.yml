@@ -154,7 +154,7 @@ jobs:
           exit 0
 
       - name: Rebuild logs/k70-preflight.log (reference OS patch plan)
-        if: inputs.stop_after != 'deps'
+        if: contains(fromJSON('["preflight","base","kernel","dtb","menu","inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p logs
@@ -179,7 +179,7 @@ jobs:
             || { echo "FAILED: last line does not carry '78 patches'"; exit 1; }
 
       - name: Build the reference package and UEFI firmware
-        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight'
+        if: contains(fromJSON('["base","kernel","dtb","menu","inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set +e
           VFR=src/uefi-vermeer/Mu_Basecore/BaseTools/Source/C/VfrCompile
@@ -208,7 +208,7 @@ jobs:
           ls -l src/uefi-vermeer/Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
 
       - name: Build the reference native-only kernel
-        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight' && inputs.stop_after != 'base'
+        if: contains(fromJSON('["kernel","dtb","menu","inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/source-build 2>&1 | tail -60
@@ -216,7 +216,7 @@ jobs:
           cat "src/UniXNU/out/vermeer/$REF_OS/vermeer/kernel/kernel.json"
 
       - name: Rebuild build/dt/vermeer.dtb
-        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight' && inputs.stop_after != 'base' && inputs.stop_after != 'kernel'
+        if: contains(fromJSON('["dtb","menu","inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p build/dt
@@ -240,7 +240,7 @@ jobs:
           dtc -I dtb -O dts build/dt/vermeer.dtb 2>/dev/null | head -20
 
       - name: Rebuild build/reference/vermeer-menu-only.reference.img
-        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight' && inputs.stop_after != 'base' && inputs.stop_after != 'kernel' && inputs.stop_after != 'dtb'
+        if: contains(fromJSON('["menu","inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p build/reference
@@ -287,14 +287,14 @@ jobs:
           PY
 
       - name: Fetch the pinned iPhone18,3 24A446 components
-        if: inputs.stop_after == 'inputs' || inputs.stop_after == 'validate'
+        if: contains(fromJSON('["inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
           ls -l cache/iphone18_3-24A446/
 
       - name: Run tools/target.py (iPhone configuration preflight)
-        if: inputs.stop_after == 'inputs' || inputs.stop_after == 'validate'
+        if: contains(fromJSON('["inputs","validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/target.py 2>&1 | tail -20
@@ -302,7 +302,7 @@ jobs:
           cat reports/iphone-preflight.json
 
       - name: Run tools/validate.py
-        if: inputs.stop_after == 'validate'
+        if: contains(fromJSON('["validate","iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/validate.py 2>&1 | tail -30
@@ -310,7 +310,7 @@ jobs:
           cat reports/build.json
 
       - name: Build the v57ap native kernel (day chain step 2)
-        if: inputs.stop_after == 'iphone'
+        if: contains(fromJSON('["iphone"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           # validate() is the gate iphone.prepare() opens with; it now passes on a

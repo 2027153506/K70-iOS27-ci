@@ -114,7 +114,7 @@ jobs:
           ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
 
       - name: Fetch and verify the ipsw CLI
-        if: inputs.stop_after != 'deps'
+        if: contains(fromJSON('["tool","inputs","fetch","verify"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           # tools/iphone_volumes.py:verify_tool pins the archive by SHA-256 and then
@@ -130,14 +130,14 @@ jobs:
           tools/env/ios-tools/ipsw version 2>&1 | head -3
 
       - name: Fetch the pinned iPhone18,3 24A446 components
-        if: inputs.stop_after == 'inputs' || inputs.stop_after == 'fetch' || inputs.stop_after == 'verify'
+        if: contains(fromJSON('["inputs","fetch","verify"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
           ls -l cache/iphone18_3-24A446/
 
       - name: Fetch the OS and SystemOS volumes
-        if: inputs.stop_after == 'fetch' || inputs.stop_after == 'verify'
+        if: contains(fromJSON('["fetch","verify"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           df -h / | tail -1
@@ -146,7 +146,7 @@ jobs:
           df -h / | tail -1
 
       - name: Verify the volumes against the signed block policies
-        if: inputs.stop_after == 'verify'
+        if: contains(fromJSON('["verify"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/verify_volumes.py OS SystemOS 2>&1 | tail -40
