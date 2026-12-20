@@ -8,6 +8,16 @@
 
 **安全与架构边界**：全流程坚持 **Fastboot 临时内存引导（`fastboot boot`）**，保留原厂 Android HyperOS B 槽与 `14/14` 受保护启动分区，不刷写 Android 分区、不切槽、不清空用户数据。系统镜像、原厂固件、私有备份、设备串号与原始调试日志均不纳入本仓库。
 
+## 实机演示
+
+<p align="center">
+  <img src="assets/k70-ios27-demo.gif" width="300" alt="Redmi K70 原生 iOS 27.0.1 实机演示" />
+</p>
+
+<p align="center">
+  国行 Redmi K70 运行原生 iOS 27.0.1（关于本机 / 返回桌面手势 / 机身背面展示） · <a href="assets/k70-ios27-demo.mp4">原视频（MP4）</a> · <a href="assets/k70-ios27-demo.gif">动图（GIF）</a>
+</p>
+
 ---
 
 ## 最新进展一览（截至 2026-12-20）
@@ -34,6 +44,7 @@
 
 ```text
 .
+├── assets/                       # 实机演示视频（MP4）与动图（GIF）
 ├── bin/                          # 宿主机入口、构建包装、USB 只读检测与离线校验脚本
 ├── docs/                         # 移植可行性文档、M6 硬件指南、使用教程与最新进度报告
 │   ├── USAGE.md                  # 环境搭建、上游拉取、构建打包、临时引导、中继与退回教程
