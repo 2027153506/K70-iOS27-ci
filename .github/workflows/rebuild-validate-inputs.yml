@@ -1,0 +1,295 @@
+name: k70-ios27-rebuild-validate-inputs
+
+# 用已固定的源码重建 tools/validate.py 需要的三个作者本机产物，并跑通 validate()。
+# 三个产物在仓库里没有生成器，必须按固定提交 + 原始命令重建；不手写通过标志，
+# 不用 iphone-config.log 顶替参考日志。
+#
+#   build/dt/vermeer.dtb                              dtc 编译 UniXNU-vermeer/dts/vermeer.dts
+#   logs/k70-preflight.log                            unixnu release --no-deps --check（参考 OS）
+#   build/reference/vermeer-menu-only.reference.img   bootimg.build（参考 FD + 固定 stock DTB，ramdisk=None）
+#
+# 不含任何设备私有数据。不接触手机。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref of this repository to build
+        default: main
+        type: string
+      stop_after:
+        description: Stop after this stage
+        type: choice
+        options:
+          - deps
+          - preflight
+          - base
+          - kernel
+          - dtb
+          - menu
+          - inputs
+          - validate
+        default: validate
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  REF_OS: ipados-27.0.1-24A446
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rebuild:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Clone the 10 pinned dependencies into src/
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          for d in lock['dependencies']:
+              print(d['dir'].split('/')[-1], d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            echo "=== $dir $sha"
+            target="src/$dir"
+            if [ ! -d "$target/.git" ]; then
+              git clone --no-checkout --filter=blob:none "$url" "$target"
+            fi
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "  fetch attempt $attempt failed; retry in $((attempt*5))s"
+              sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+            subok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" submodule update -q --init --recursive --depth 1; then subok=1; break; fi
+              echo "  submodule attempt $attempt failed; retry in $((attempt*5))s"
+              sleep $((attempt*5))
+            done
+            test "$subok" = 1 || { echo "submodules failed: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/deps.tsv"
+          echo "--- verify every pin ---"
+          python3 - <<'PY'
+          import json, subprocess, sys
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          bad = 0
+          for d in lock['dependencies']:
+              got = subprocess.check_output(['git', '-C', d['dir'], 'rev-parse', 'HEAD'], text=True).strip()
+              ok = got == d['commit']
+              bad += 0 if ok else 1
+              print(('OK  ' if ok else 'BAD '), d['dir'], got)
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Install the host toolchain
+        run: |
+          set -euo pipefail
+          brew install llvm@22 lld@22 mtools dtc
+          python3 -m venv tools/env
+          ./bin/host python -m pip install --upgrade pip
+          ./bin/host python -m pip install -r tools/usb-requirements.txt
+          ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
+          ./bin/host python -c "import yaml, cryptography, pefile, git, rich; print('python deps ok')"
+
+      - name: Offline unit tests
+        run: |
+          set -euo pipefail
+          ./bin/host python -m unittest tests/test_bridge.py 2>&1 | tail -20
+
+      - name: Rebuild logs/k70-preflight.log (reference OS patch plan)
+        if: inputs.stop_after != 'deps'
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          set +e
+          ./bin/host python src/UniXNU/unixnu release --no-deps --check \
+            -D src/UniXNU-vermeer --os "$REF_OS" \
+            --local-module "soc:sm8550=$PWD/src/UniXNU-sm8550-common" \
+            > logs/k70-preflight.log 2>&1
+          rc=$?
+          set -e
+          echo "release --check exit=$rc"
+          echo "--- last line ---"
+          tail -1 logs/k70-preflight.log
+          echo "--- patch lines ---"
+          grep -c '^patch ' logs/k70-preflight.log || true
+          test "$rc" = 0 || { echo "FAILED: preflight"; tail -40 logs/k70-preflight.log; exit 1; }
+          tail -1 logs/k70-preflight.log | grep -q '78 patches' \
+            || { echo "FAILED: last line does not carry '78 patches'"; exit 1; }
+
+      - name: Build the reference package and UEFI firmware
+        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight'
+        run: |
+          set -euo pipefail
+          ./bin/base-build 2>&1 | tail -60
+          echo "--- EFI applications ---"
+          ls -l "src/UniXNU/out/vermeer/$REF_OS/vermeer/package/Build/Out/AARCH64-DEBUG/" || true
+          echo "--- reference FD ---"
+          ls -l src/uefi-vermeer/Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+
+      - name: Build the reference native-only kernel
+        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight' && inputs.stop_after != 'base'
+        run: |
+          set -euo pipefail
+          ./bin/source-build 2>&1 | tail -60
+          ls -l "src/UniXNU/out/vermeer/$REF_OS/vermeer/kernel/kernel.macho"
+          cat "src/UniXNU/out/vermeer/$REF_OS/vermeer/kernel/kernel.json"
+
+      - name: Rebuild build/dt/vermeer.dtb
+        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight' && inputs.stop_after != 'base' && inputs.stop_after != 'kernel'
+        run: |
+          set -euo pipefail
+          mkdir -p build/dt
+          dtc -I dts -O dtb \
+            -i src/UniXNU-sm8550-common/dts \
+            -o build/dt/vermeer.dtb \
+            src/UniXNU-vermeer/dts/vermeer.dts
+          echo "--- identity checks (tools/validate.py:46-48) ---"
+          python3 - <<'PY'
+          import hashlib, struct
+          b = open('build/dt/vermeer.dtb', 'rb').read()
+          print('bytes', len(b), 'sha256', hashlib.sha256(b).hexdigest())
+          print('magic', b[:4].hex())
+          print('declared', struct.unpack('>I', b[4:8])[0], 'matches', struct.unpack('>I', b[4:8])[0] == len(b))
+          print('has xiaomi,vermeer\\0 :', b'xiaomi,vermeer\0' in b)
+          print('has qcom,sm8550\\0    :', b'qcom,sm8550\0' in b)
+          assert b[:4] == bytes.fromhex('d00dfeed')
+          assert b'xiaomi,vermeer\0' in b and b'qcom,sm8550\0' in b
+          PY
+          echo "--- decompile back to dts and show the root properties ---"
+          dtc -I dtb -O dts build/dt/vermeer.dtb 2>/dev/null | head -20
+
+      - name: Rebuild build/reference/vermeer-menu-only.reference.img
+        if: inputs.stop_after != 'deps' && inputs.stop_after != 'preflight' && inputs.stop_after != 'base' && inputs.stop_after != 'kernel' && inputs.stop_after != 'dtb'
+        run: |
+          set -euo pipefail
+          mkdir -p build/reference
+          ./bin/host python - <<'PY'
+          import sys
+          from pathlib import Path
+          from types import SimpleNamespace
+          ROOT = Path.cwd()
+          sys.path.insert(0, str(ROOT / 'src/UniXNU/scripts'))
+          from unixnu import bootimg
+          uefi = ROOT / 'src/uefi-vermeer'
+          fd = uefi / 'Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
+          # validate.py:44-45 reads THIS fixed stock DTB as the trailing blob.
+          stock = ROOT / 'src/UniXNU-vermeer/firmware/dtb/vermeer.dtb'
+          ctx = SimpleNamespace(board={'firmware': {'config': 'vermeer'}},
+                                tree=ROOT / 'src/UniXNU/out/vermeer/ipados-27.0.1-24A446/vermeer',
+                                work=ROOT / 'build/reference')
+          out = ROOT / 'build/reference/vermeer-menu-only.reference.img'
+          bootimg.build(ctx, uefi, fd, stock, ramdisk=None, output=out)
+          print('built', out, out.stat().st_size, 'bytes')
+          PY
+          echo "--- header checks (tools/validate.py:49-56) ---"
+          ./bin/host python - <<'PY'
+          import hashlib, struct, zlib
+          from pathlib import Path
+          img = Path('build/reference/vermeer-menu-only.reference.img').read_bytes()
+          fd = Path('src/uefi-vermeer/Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd').read_bytes()
+          stock = Path('src/UniXNU-vermeer/firmware/dtb/vermeer.dtb').read_bytes()
+          ks, addr, rs, _, ss, _, tag, page, version, _ = struct.unpack_from('<10I', img, 8)
+          print('magic', img[:8], 'bytes', len(img), 'sha256', hashlib.sha256(img).hexdigest())
+          print('kernel_size', ks, 'addr', hex(addr), 'ramdisk', rs, 'second', ss,
+                'tag', hex(tag), 'page', page, 'version', version)
+          assert img[:8] == b'ANDROID!'
+          assert (rs, ss, page, version, addr, tag) == (0, 0, 4096, 0, 32768, 0x1e00000), 'header mismatch'
+          assert len(img) == page + ((ks + page - 1) // page) * page, 'image length'
+          assert len(img) < 192 * 1024 * 1024, 'image too large'
+          gz = zlib.decompressobj(31)
+          blob = gz.decompress(img[page:page + ks])
+          print('gzip eof', gz.eof, 'unused==stock', gz.unused_data == stock)
+          print('blob endswith fd', blob.endswith(fd), 'ARM64 at 56', blob[56:60])
+          assert gz.eof and gz.unused_data == stock, 'trailing DTB mismatch'
+          assert blob.endswith(fd) and blob[56:60] == b'ARM\x64', 'firmware blob mismatch'
+          print('ALL validate() menu-image assertions pass')
+          PY
+
+      - name: Fetch the pinned iPhone18,3 24A446 components
+        if: inputs.stop_after == 'inputs' || inputs.stop_after == 'validate'
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
+          ls -l cache/iphone18_3-24A446/
+
+      - name: Run tools/target.py (iPhone configuration preflight)
+        if: inputs.stop_after == 'inputs' || inputs.stop_after == 'validate'
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/target.py 2>&1 | tail -20
+          echo "--- iphone-preflight.json ---"
+          cat reports/iphone-preflight.json
+
+      - name: Run tools/validate.py
+        if: inputs.stop_after == 'validate'
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/validate.py 2>&1 | tail -30
+          echo "--- build.json ---"
+          cat reports/build.json
+
+      - name: Collect the rebuilt inputs
+        if: always()
+        run: |
+          set +e
+          mkdir -p rebuild-out
+          for f in logs/k70-preflight.log build/dt/vermeer.dtb \
+                   build/reference/vermeer-menu-only.reference.img \
+                   reports/iphone-preflight.json reports/build.json; do
+            if [ -f "$f" ]; then
+              cp "$f" "rebuild-out/$(echo "$f" | tr '/' '_')"
+              echo "collected $f"
+            else
+              echo "MISSING $f"
+            fi
+          done
+          {
+            echo "# rebuilt validate() inputs"
+            echo
+            echo "run: ${{ github.run_id }} attempt ${{ github.run_attempt }}"
+            echo "ref: ${{ inputs.ref }}  stop_after: ${{ inputs.stop_after }}"
+            echo "date: $(date -u +%FT%TZ)"
+            echo
+            echo "## digests"
+            echo '```'
+            shasum -a 256 logs/k70-preflight.log build/dt/vermeer.dtb \
+              build/reference/vermeer-menu-only.reference.img 2>/dev/null
+            echo '```'
+            echo
+            echo "## logs/k70-preflight.log (last 5 lines)"
+            echo '```'
+            tail -5 logs/k70-preflight.log 2>/dev/null
+            echo '```'
+            echo
+            echo "## patch lines"
+            echo '```'
+            grep -c '^patch ' logs/k70-preflight.log 2>/dev/null
+            echo '```'
+          } > rebuild-out/REPORT.md
+          cat rebuild-out/REPORT.md
+
+      - name: Upload the rebuilt inputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-rebuild-validate-inputs
+          path: rebuild-out/
+          retention-days: 14
