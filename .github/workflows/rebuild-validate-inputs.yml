@@ -108,6 +108,20 @@ jobs:
           set -euo pipefail
           brew install llvm@22 lld@22 mtools dtc
           python3 -m venv tools/env
+          # bin/host puts tools/env/bin ahead of /usr/bin, and macOS ships GNU Make
+          # 3.81 there. 3.81 does not understand the grouped target `&:` in
+          # BaseTools/Source/C/VfrCompile/GNUmakefile, so it treats `&` as a third
+          # target and can run the antlr/dlg recipe several times concurrently under
+          # -j. Two dlg processes then write VfrLexer.cpp at once and clang compiles a
+          # half-written file. A 4.x make understands `&:` and runs the recipe once.
+          brew install make
+          cat > tools/env/bin/make <<'SHIM'
+          #!/bin/sh
+          exec /opt/homebrew/opt/make/bin/gmake "$@"
+          SHIM
+          chmod +x tools/env/bin/make
+          echo "--- make on PATH as bin/host sees it ---"
+          ./bin/host sh -c 'command -v make; make --version | head -1'
           ./bin/host python -m pip install --upgrade pip
           ./bin/host python -m pip install -r tools/usb-requirements.txt
           ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
