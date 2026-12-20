@@ -28,7 +28,8 @@ def snapshot(run,serial):
         rc,b,_=run(['exec-out',cmd],12)
         require(not rc,'read failed')
         return b.decode(errors='replace').strip().replace(serial,'[redacted]')
-    require(text('getprop ro.build.version.incremental')=='OS3.0.0.10.WNKCNXM','OS changed')
+    import local_machine
+    require(text('getprop ro.build.version.incremental')==local_machine.VERSION,'OS changed')
     info=text(INFO)
     require(info.startswith('0\n') and info.endswith('BOARD_INPUTS_OK'),'peripheral capture failed')
     artifacts={}

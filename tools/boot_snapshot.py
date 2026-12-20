@@ -9,7 +9,9 @@ MIB=1<<20
 SIZES={'init_boot':8*MIB,'vbmeta':131072,'vbmeta_system':131072,'dtbo':24*MIB,
        'vendor_boot':96*MIB,'boot':192*MIB,'recovery':100*MIB}
 ALLOWED={f'{p}_{s}':sz for s in 'ba' for p,sz in SIZES.items()}
-BLOCKS={'sda':494739456*512,'sde':4710400*512}
+import local_machine
+# 本机适配：上游写死 256 GB 机型尺寸，本机是 512 GB 机型；未确认的磁盘显式报错。
+BLOCKS=local_machine.require_verified_blocks()
 UNIT=4096
 
 def sha(path):
@@ -72,7 +74,7 @@ def collect(run,serial):
     require(line('id -u')=='0','root was not granted')
     osver=line('getprop ro.build.version.incremental')
     slot=line('getprop ro.boot.slot_suffix')
-    require(osver=='OS3.0.0.10.WNKCNXM' and slot in ('_a','_b'),'build or slot changed')
+    require(osver==local_machine.VERSION and slot in ('_a','_b'),'build or slot changed')
     folder=PRIVATE/capture_name('boot-snapshot')/osver
     folder.mkdir(mode=0o700,parents=True,exist_ok=True)
     gpts={}

@@ -37,8 +37,12 @@ OUT = AREA / 'out/vermeer' / PHONE / 'vermeer'
 STAGE = OUT / 'tree'
 KERNEL = OUT / 'kernel/kernel.macho'
 PACK_OUT = AREA / 'pack'
-DATA_SEED = LAB / 'day-bringup/ios27/vermeer-data-30gib.dbr'
-DATA_REPORT = LAB / 'day-bringup/ios27/vermeer-data-30gib.json'
+# 本机适配：种子容量由 tools/local_machine.py 定值，文件名随之变化，
+# 不再用上游写死的 30 GiB。
+import local_machine as _lm
+DATA_GIB = _lm.data_capacity_gib()
+DATA_SEED = LAB / 'day-bringup/ios27' / f'vermeer-data-{DATA_GIB}gib.dbr'
+DATA_REPORT = LAB / 'day-bringup/ios27' / f'vermeer-data-{DATA_GIB}gib.json'
 
 DAY_EFI_ROOT = LAB / 'day-bringup/uefi/firmware'
 DAY_FD = DAY_EFI_ROOT / 'Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'

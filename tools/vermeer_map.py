@@ -5,6 +5,7 @@ from iphone import ROOT, SRC, IOS, TREE, require, digest, load as toml
 from bridge import REPORT, PRIVATE, atomic, save
 from verify_stock import HANDSET, STOCK, CACHE, VERSION, load
 from stock_inputs import PANEL
+import local_machine
 sys.path.insert(0,str(IOS/'scripts'))
 from unixnu.devicetree import read_fdt, registers
 UPSTREAM=SRC/'uefi-vermeer'
@@ -37,8 +38,15 @@ def inputs():
     active=load(REPORT/'stock-verification.json')
     live=HANDSET/'live.dtb'
     merged=STOCK/'merged.dtb'
-    require(active['build']==VERSION and active['active_signed_matches']==7 and
-            active['ota_metadata_signature_verified'] and active['dt']['merged_sha256']==sha(merged) and
+    # 本机适配：基线可以是 Xiaomi OTA 签名，也可以是手机端哈希（见 verify_stock.ROUTE）。
+    route=active.get('route','ota')
+    if route=='ota':
+        require(active['active_signed_matches']==7 and active['ota_metadata_signature_verified'],
+                'OTA route requires 7 active signed matches')
+    else:
+        require(active.get('phone_side_hash_verified') and active['active_slot']==local_machine.ACTIVE_SLOT,
+                'phone-hash route requires a phone-side verified baseline for the active slot')
+    require(active['build']==VERSION and active['dt']['merged_sha256']==sha(merged) and
             sha(live)==load(HANDSET/'readback.json')['fdt'],'missing verified device inputs')
     handset,stock=nodes(live),nodes(merged)
     r1={k:n.properties for k,n in handset.items() if k.startswith('/reserved-memory/')}

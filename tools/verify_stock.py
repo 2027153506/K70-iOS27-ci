@@ -1,6 +1,7 @@
 """Bind Android boot backups to the signed vendor OTA manifest without touching the phone."""
 import base64, hashlib, json, os, re, struct, subprocess, sys, zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import hashes
@@ -9,16 +10,41 @@ from bridge import PRIVATE, REPORT, save, atomic
 from boot_snapshot import ALLOWED, SIZES, BLOCKS, UNIT, get_gpt, sha
 from board import query
 
+import local_machine
+
 CACHE=ROOT/'cache/stock-vermeer'
 HANDSET=PRIVATE/'android'
 STOCK=HANDSET/'stock'
-VERSION='OS3.0.0.10.WNKCNXM'
+# 本机适配：版本、槽位与 OTA 常量集中到 tools/local_machine.py。
+VERSION=local_machine.VERSION
+ACTIVE_SLOT=local_machine.ACTIVE_SLOT
 FOLDER=PRIVATE/'boot-snapshot'/VERSION
-URL='https://cdnorg.d.miui.com/OS3.0.0.10.WNKCNXM/vermeer-ota_full-OS3.0.0.10.WNKCNXM-user-16.0-7162fedf82.zip'
-CERT='d45f076fe23a1a5b7f486e3ff41547a2023dbfe1fe73353b1e48ebdfed72cc6f'
-PROTO='09da1556e3edb9197ca88103b22ea07230a634c004605d4aa1efee6a6ed6e60d'
+# 318.0 的官方 OTA URL 尚未取得；None 表示走「手机端哈希基线」路线。
+URL=local_machine.OTA_URL
+CERT=local_machine.OTA_CERT_SHA256
+PROTO=local_machine.OTA_PROTO_SHA256
+ROUTE='ota' if URL else 'phone-hash'
 def load(p): return json.loads(p.read_text())
+def phone_baseline():
+    """路线 A：以上游同布局的私有快照为基线，逐项核对手机端记录的 SHA-256。
+
+    不做 Xiaomi OTA 签名验证——那需要 318.0 的官方 OTA（URL 未取得）。
+    这里证明的是「这就是这台手机采集当时的实际内容」，依据是采集时手机端 sha256sum 的结果。
+    """
+    path=FOLDER/'phone-baseline.json'
+    require(path.is_file(),'missing phone baseline: '+str(path))
+    data=load(path)
+    require(data.get('os')==VERSION and data.get('active_slot')==ACTIVE_SLOT,'baseline is for a different build or slot')
+    require(set(data['images'])==set(ALLOWED),'baseline does not cover the 14 protected partitions')
+    return data
+
+
 def metadata():
+    if ROUTE=='phone-hash':
+        data=phone_baseline()
+        return SimpleNamespace(partitions=[]), 'phone-baseline:'+digest(
+            (FOLDER/'phone-baseline.json').read_bytes())
+    require(URL and CERT and PROTO,'OTA route needs local_machine.OTA_URL / OTA_CERT_SHA256 / OTA_PROTO_SHA256')
     sys.path[:0]=[str(ROOT/'tools/env/ota-deps'),str(CACHE)]
     require(digest((CACHE/'update_metadata.proto').read_bytes())==PROTO,'unexpected AOSP schema')
     import update_metadata_pb2 as ota
@@ -66,9 +92,22 @@ def recover_gpt():
     return saved
 
 def verify_copies(manifest):
+    if ROUTE=='phone-hash':
+        base=phone_baseline()
+        result={}
+        for name,total in ALLOWED.items():
+            image=FOLDER/(name+'.img')
+            require(image.stat().st_size==total,'partition image size: '+name)
+            with image.open('rb') as f:
+                got=hashlib.file_digest(f,'sha256').hexdigest()
+            want=base['images'][name]['sha256']
+            require(got==want,'image differs from the phone-recorded hash: '+name)
+            result[name]={'size':total,'phone_sha256':want,'matches_phone':True,
+                          'ota_signed_range_verified':False}
+        return result
     snap=load(FOLDER/'manifest.json')
     require(snap['state']=='SNAPSHOT_VERIFIED' and set(snap['images'])==set(ALLOWED) and
-            snap['os']==VERSION and snap['active_slot']=='_b','unexpected backup set')
+            snap['os']==VERSION and snap['active_slot']=='_'+ACTIVE_SLOT,'unexpected backup set')
     inputs={p.partition_name:p.new_partition_info for p in manifest.partitions}
     result={}
     for name,total in ALLOWED.items():
@@ -86,7 +125,7 @@ def verify_copies(manifest):
         require(h.hexdigest()==snap['images'][name]['sha256'] and snap['images'][name]['mac_matches_phone'],'backup hash mismatch: '+name)
         result[name]={'size':total,'ota_bytes':entry.size,'signed_range_matches':signed==entry.hash,
                       'full_partition_verified_against_device':True}
-        if slot=='b':require(signed==entry.hash,'active slot does not match the signed OTA: '+name)
+        if slot==ACTIVE_SLOT:require(signed==entry.hash,'active slot does not match the signed OTA: '+name)
     return result
 
 def dtb_images(vendor):
@@ -135,10 +174,16 @@ def main():
     manifest,sha_payload=metadata()
     gpts=recover_gpt()
     copies=verify_copies(manifest)
-    report={'build':VERSION,'ota_url':URL,'metadata_cert_sha256':CERT,'metadata_sha256':sha_payload,
-            'ota_metadata_signature_verified':True,'signed_metadata_is_not_full_zip':True,
-            'active_slot':'b','images':copies,'active_signed_matches':sum(v['signed_range_matches'] for k,v in copies.items() if k.endswith('_b')),
-            'other_slot_same_as_active_ota':sum(v['signed_range_matches'] for k,v in copies.items() if k.endswith('_a')),
+    report={'build':VERSION,'route':ROUTE,'ota_url':URL,'metadata_cert_sha256':CERT,
+            'metadata_sha256':sha_payload,
+            'ota_metadata_signature_verified':ROUTE=='ota',
+            'phone_side_hash_verified':ROUTE=='phone-hash',
+            'signed_metadata_is_not_full_zip':ROUTE=='ota',
+            'active_slot':ACTIVE_SLOT,'images':copies,
+            'active_signed_matches':(sum(v['signed_range_matches'] for k,v in copies.items() if k.endswith('_'+ACTIVE_SLOT))
+                                    if ROUTE=='ota' else None),
+            'other_slot_same_as_active_ota':(sum(v['signed_range_matches'] for k,v in copies.items() if not k.endswith('_'+ACTIVE_SLOT))
+                                             if ROUTE=='ota' else None),
             'dt':merge(),'gpt':{}}
     for k,g in gpts.items():
         parts=sorted(g['entries'].values(),key=lambda p:p['first_lba'])

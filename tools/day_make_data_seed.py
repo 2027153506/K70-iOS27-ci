@@ -60,10 +60,21 @@ def attach_os_readonly(image: Path, mount: Path) -> tuple[str, Path]:
 def main() -> None:
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--gib', type=int, default=30, help='Logical APFS Data volume size in GiB (fits inside 48 GiB sda30 unixnu)')
+    # 本机适配：上游默认 30 GiB 是给 48 GiB unixnu 的；本机只有 32 GiB，
+    # 必须由 local_machine.data_capacity_gib() 给出定值，不接受默认值。
+    parser.add_argument('--gib', type=int, default=None,
+                        help='Logical APFS Data volume size in GiB; must come from tools/local_machine.py on this host')
     parser.add_argument('--skip-setup', action='store_true', default=True)
     parser.add_argument('--reuse', action='store_true')
     args = parser.parse_args()
+    if args.gib is None:
+        import local_machine
+        args.gib = local_machine.data_capacity_gib()
+    import local_machine
+    if args.gib * (1024 ** 3) > local_machine.DATA_REGION_BLOCKS * 4096:
+        raise SystemExit(
+            'Data seed %d GiB exceeds the %.4f GiB free between the root container and the log window '
+            'on this 32 GiB unixnu' % (args.gib, local_machine.DATA_REGION_BLOCKS * 4096 / 2 ** 30))
 
     sys.path.insert(0, str(UNIXNU_IOS / 'scripts'))
     sys.path.insert(0, str(UNIXNU / 'drivers/DarwinBoot/Test'))
