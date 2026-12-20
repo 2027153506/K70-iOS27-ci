@@ -278,6 +278,9 @@ jobs:
         if: inputs.stop_after == 'inputs' || inputs.stop_after == 'validate'
         run: |
           set -euo pipefail
+          # tools/phone_inputs.py:14 does out.mkdir(exist_ok=True) without parents,
+          # so the cache/ directory itself has to exist first.
+          mkdir -p cache
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
           ls -l cache/iphone18_3-24A446/
 
