@@ -128,9 +128,13 @@ jobs:
           set -euo pipefail
           mkdir -p logs
           set +e
+          # 用与 bin/base-build 完全相同的模块解析，补丁计划才会与它写出的
+          # src/UniXNU/out/vermeer/<OS>/vermeer/xnu-patches.list 一致。
+          edk="$PWD/src/uefi-vermeer/Mu_Basecore"
           ./bin/host python src/UniXNU/unixnu release --no-deps --check \
             -D src/UniXNU-vermeer --os "$REF_OS" \
-            --local-module "soc:sm8550=$PWD/src/UniXNU-sm8550-common" \
+            --uefi src/uefi-vermeer --edk2 "$edk" \
+            --local-module "refer:edk2=$edk" \
             > logs/k70-preflight.log 2>&1
           rc=$?
           set -e
