@@ -1,0 +1,302 @@
+name: k70-ios27-probe
+
+# 环境探测：只验证 macOS runner 能否承担 K70 iOS 27 day 路线的构建前提。
+# 不含任何设备私有数据，不下载 IPSW / OTA，不触碰手机。
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode:
+        description: Xcode version under /Applications/Xcode_<version>.app
+        default: "26.3"
+        type: string
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Host survey
+        run: |
+          set +e
+          echo "===== sw_vers / uname ====="
+          sw_vers
+          uname -a
+          echo
+          echo "===== disk ====="
+          df -h / "$RUNNER_TEMP" 2>/dev/null
+          echo
+          echo "===== xcode ====="
+          ls -d /Applications/Xcode*.app 2>/dev/null
+          echo "xcode-select -p: $(xcode-select -p)"
+          xcodebuild -version 2>&1 | head -3
+          echo
+          echo "===== toolchain on PATH ====="
+          for t in clang clang++ nm llvm-objdump llvm-objcopy rsync python3 pip3 brew git hdiutil diskutil \
+                   fdtput dtc fdtoverlay mcopy unifdef openssl plutil xcrun; do
+            p=$(command -v "$t" 2>/dev/null)
+            printf '%-14s %s\n' "$t" "${p:-MISSING}"
+          done
+          echo
+          echo "===== python ====="
+          python3 --version
+          python3 -c "import tomllib, plistlib; print('tomllib+plistlib ok')" 2>&1 | tail -1
+          echo
+          echo "===== brew ====="
+          brew --version 2>&1 | head -2
+          brew list --formula 2>/dev/null | tr '\n' ' '
+          echo
+
+      - name: Per-Xcode SDK survey
+        run: |
+          set +e
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            dev="$app/Contents/Developer"
+            echo "===== $app ====="
+            DEVELOPER_DIR="$dev" xcodebuild -version 2>&1 | head -2
+            echo "  iphoneos SDK:  $(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>&1)"
+            echo "  iphoneos path: $(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-path 2>&1)"
+            echo "  macosx SDK:     $(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>&1)"
+            echo "  clang:          $(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos clang --version 2>&1 | head -1)"
+            echo
+          done
+
+      - name: Selected Xcode compile probe
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode }}.app/Contents/Developer
+        run: |
+          set +e
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "SKIP: $DEVELOPER_DIR not present on this runner"
+            exit 0
+          fi
+          work="$RUNNER_TEMP/probe"
+          mkdir -p "$work"
+          printf '#include <stdio.h>\nint main(void){puts("k70-ios27 probe");return 0;}\n' > "$work/t.c"
+          echo "===== iphoneos arm64 (-miphoneos-version-min=27.0) ====="
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=27.0 "$work/t.c" -o "$work/t.iphoneos" 2>&1 | tail -5
+          echo "exit=${PIPESTATUS[0]}"
+          file "$work/t.iphoneos" 2>/dev/null || echo "no iphoneos binary"
+          echo
+          echo "===== iphoneos arm64e ====="
+          xcrun --sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 "$work/t.c" -o "$work/t.arm64e" 2>&1 | tail -5
+          echo "exit=${PIPESTATUS[0]}"
+          file "$work/t.arm64e" 2>/dev/null || echo "no arm64e binary"
+          echo
+          echo "===== Command Line Tools (reference_trial.py requirement) ====="
+          CLT=/Library/Developer/CommandLineTools/usr/bin
+          ls -d "$CLT" 2>/dev/null || echo "MISSING dir: $CLT"
+          for b in clang clang++ nm; do
+            printf '%-10s %s\n' "$b" "$([ -x "$CLT/$b" ] && echo present || echo MISSING)"
+          done
+          [ -x "$CLT/clang" ] && "$CLT/clang" --version 2>&1 | head -2
+
+      - name: hdiutil and APFS probe
+        run: |
+          set +e
+          work="$RUNNER_TEMP/apfs"
+          rm -rf "$work"; mkdir -p "$work"
+          echo "===== hdiutil usage banner ====="
+          hdiutil 2>&1 | head -3
+          echo
+          echo "===== create 64 MiB raw APFS image (UDTO) ====="
+          hdiutil create -size 64m -layout NONE -fs APFS -volname K70Probe -type UDTO "$work/seed.cdr" 2>&1 | tail -6
+          echo "exit=${PIPESTATUS[0]}"
+          ls -l "$work" 2>/dev/null
+          echo
+          echo "===== attach -plist ====="
+          if hdiutil attach -nobrowse -owners on -plist "$work/seed.cdr" > "$work/attached.plist" 2> "$work/attach.err"; then
+            python3 - "$work/attached.plist" <<'PY'
+          import plistlib, sys
+          d = plistlib.loads(open(sys.argv[1], 'rb').read())
+          for e in d.get('system-entities', []):
+              print('  dev:', e.get('dev-entry'), ' mount:', e.get('mount-point'))
+          PY
+          else
+            echo "attach FAILED:"; cat "$work/attach.err"
+          fi
+          echo
+          echo "===== diskutil apfs list ====="
+          diskutil apfs list 2>&1 | head -40
+          echo
+          echo "===== resizeContainer probe ====="
+          store=$(python3 - "$work/attached.plist" <<'PY'
+          import plistlib, sys
+          d = plistlib.loads(open(sys.argv[1], 'rb').read())
+          for e in d.get('system-entities', []):
+              dev = e.get('dev-entry', '')
+              if dev.startswith('/dev/disk') and 's' not in dev.rsplit('disk', 1)[-1]:
+                  print(dev.replace('/dev/', ''))
+          PY
+          )
+          echo "whole-disk store: ${store:-none}"
+          # Resolve the APFS container from the plain-text listing: the container line
+          # precedes its "Physical Store" line, so track the most recent container.
+          container=$(diskutil apfs list 2>/dev/null | python3 -c "
+          import sys
+          want = sys.argv[1] if len(sys.argv) > 1 else ''
+          cur = None
+          for line in sys.stdin:
+              s = line.strip()
+              if s.startswith('+-- Container ') or s.startswith('Container disk'):
+                  parts = s.split()
+                  for p in parts:
+                      if p.startswith('disk'):
+                          cur = p
+              if s.startswith('Physical Store') and want and want in s:
+                  print(cur or '')
+                  break
+          " "$store" | head -1)
+          if [ -z "$container" ]; then
+            container=$(diskutil apfs list -plist 2>/dev/null | python3 -c "
+          import plistlib, sys
+          want = sys.argv[1] if len(sys.argv) > 1 else ''
+          d = plistlib.loads(sys.stdin.buffer.read())
+          for c in d.get('Containers', []):
+              for s in c.get('PhysicalStores', []):
+                  if s.get('DeviceIdentifier') == want:
+                      print(c.get('ContainerReference'))
+          " "$store" 2>/dev/null | head -1)
+          fi
+          echo "container: ${container:-none}"
+          if [ -n "$container" ]; then
+            diskutil apfs resizeContainer "$container" 0 2>&1 | tail -6
+            echo "resize exit=${PIPESTATUS[0]}"
+          else
+            echo "SKIP resize: container not resolved"
+          fi
+          echo
+          echo "===== detach what this step attached ====="
+          if [ -n "$store" ]; then hdiutil detach "/dev/$store" -force 2>&1 | tail -2; fi
+          echo
+          echo "===== final disk ====="
+          df -h / | tail -1
+
+      - name: LZFSE dylib probe
+        run: |
+          set +e
+          python3 - <<'PY'
+          import ctypes
+          try:
+              lib = ctypes.CDLL('/usr/lib/libcompression.dylib')
+              print('libcompression.dylib: loaded')
+              for name in ('compression_decode_buffer', 'compression_encode_buffer'):
+                  print(' ', name, hasattr(lib, name))
+          except Exception as exc:
+              print('libcompression FAILED:', exc)
+          PY
+
+      - name: Upstream dependency reachability from the runner
+        run: |
+          set +e
+          python3 - <<'PY'
+          import json, subprocess, sys, tempfile
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          items = [(lock['upstream']['url'], lock['upstream']['commit'], 'upstream')]
+          for d in lock['dependencies']:
+              items.append((d['url'], d['commit'], d['dir']))
+          bad = 0
+          for url, sha, label in items:
+              ok = False
+              with tempfile.TemporaryDirectory() as td:
+                  subprocess.run(['git', 'init', '-q', td], check=False)
+                  subprocess.run(['git', '-C', td, 'remote', 'add', 'origin', url], check=False)
+                  env = {'GIT_TERMINAL_PROMPT': '0', 'PATH': '/usr/bin:/bin:/usr/local/bin'}
+                  f = subprocess.run(['git', '-C', td, 'fetch', '-q', '--depth', '1', 'origin', sha],
+                                     capture_output=True, text=True, timeout=900, env=env)
+                  ok = f.returncode == 0
+                  if not ok:
+                      print('  stderr:', f.stderr.strip()[:200])
+              print(('OK  ' if ok else 'FAIL'), label, sha[:12], url)
+              bad += 0 if ok else 1
+          print('unreachable:', bad)
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Write the probe report
+        if: always()
+        run: |
+          mkdir -p probe-out
+          {
+            echo "# K70 iOS 27 — macOS runner probe"
+            echo
+            echo "run: ${{ github.run_id }} attempt ${{ github.run_attempt }}"
+            echo "date: $(date -u +%FT%TZ)"
+            echo "runner: ${{ runner.os }} / ${{ runner.arch }} / ${{ runner.name }}"
+            echo
+            echo "## host"
+            echo '```'
+            sw_vers
+            uname -a
+            echo '```'
+            echo
+            echo "## disk"
+            echo '```'
+            df -h / "$RUNNER_TEMP" 2>/dev/null
+            echo '```'
+            echo
+            echo "## xcode"
+            echo '```'
+            ls -d /Applications/Xcode*.app 2>/dev/null
+            echo "xcode-select -p: $(xcode-select -p)"
+            xcodebuild -version 2>&1 | head -3
+            echo '```'
+            echo
+            echo "## per-Xcode SDKs"
+            echo '```'
+            for app in /Applications/Xcode*.app; do
+              [ -d "$app" ] || continue
+              dev="$app/Contents/Developer"
+              echo "$app"
+              DEVELOPER_DIR="$dev" xcodebuild -version 2>&1 | head -2
+              echo "  iphoneos SDK: $(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>&1)"
+              echo "  macosx SDK:    $(DEVELOPER_DIR="$dev" xcrun --sdk macosx --show-sdk-version 2>&1)"
+            done
+            echo '```'
+            echo
+            echo "## toolchain"
+            echo '```'
+            for t in clang clang++ nm llvm-objdump llvm-objcopy rsync python3 brew git hdiutil diskutil \
+                     fdtput dtc fdtoverlay mcopy unifdef openssl; do
+              p=$(command -v "$t" 2>/dev/null)
+              printf '%-14s %s\n' "$t" "${p:-MISSING}"
+            done
+            echo '```'
+            echo
+            echo "## CLT (reference_trial.py requirement)"
+            echo '```'
+            CLT=/Library/Developer/CommandLineTools/usr/bin
+            ls -d "$CLT" 2>/dev/null || echo "MISSING dir: $CLT"
+            for b in clang clang++ nm; do
+              printf '%-10s %s\n' "$b" "$([ -x "$CLT/$b" ] && echo present || echo MISSING)"
+            done
+            [ -x "$CLT/clang" ] && "$CLT/clang" --version 2>&1 | head -2
+            echo '```'
+            echo
+            echo "## brew formulae"
+            echo '```'
+            brew list --formula 2>/dev/null | tr '\n' ' '
+            echo '```'
+          } > probe-out/probe-report.md
+          echo "wrote probe-out/probe-report.md"
+
+      - name: Upload the probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-probe
+          path: probe-out/
+          retention-days: 14
