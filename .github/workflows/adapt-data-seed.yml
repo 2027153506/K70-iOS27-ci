@@ -1,0 +1,201 @@
+name: k70-ios27-adapt-data-seed
+
+# 在 adapt-3180 上生成 15 GiB 逻辑容量的持久 APFS Data 种子。
+#
+# 依赖 build/iphone-volumes/verified/OS.raw（volumes.yml 的产物），所以前段照跑
+# IPSW 获取与签名块策略校验。--gib 15 是 local_machine.DATA_GIB：本机 32 GiB
+# unixnu 在 NativeUfs.cpp:1497 约束下的上限约 15.50 GiB，16 GiB 会被脚本拦下。
+#
+# 只读构建，不碰真机。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to build (the adaptation code lives on adapt-3180)
+        default: adapt-3180
+        type: string
+      gib:
+        description: Logical APFS Data size in GiB (must satisfy the driver bound)
+        default: "15"
+        type: string
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  PHONE: ios-27.0.1-24A446-v57ap
+  IPSW_TAG: v3.1.761
+  IPSW_SHA256: 5c2b714ac5dbb3f9487402766626a59304aa101d65c4ed1ded908f15bd55f816
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  seed:
+    runs-on: macos-26
+    timeout-minutes: 300
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Clone the 10 pinned dependencies into src/
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          for d in lock['dependencies']:
+              print(d['dir'].split('/')[-1], d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            echo "=== $dir $sha"
+            target="src/$dir"
+            if [ ! -d "$target/.git" ]; then
+              git clone --no-checkout --filter=blob:none "$url" "$target"
+            fi
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "  fetch attempt $attempt failed; retry in $((attempt*5))s"
+              sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+            subok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" submodule update -q --init --recursive --depth 1; then subok=1; break; fi
+              echo "  submodule attempt $attempt failed; retry in $((attempt*5))s"
+              sleep $((attempt*5))
+            done
+            test "$subok" = 1 || { echo "submodules failed: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/deps.tsv"
+
+      - name: Create the working directories
+        run: |
+          set -euo pipefail
+          mkdir -p logs reports cache build tools/env/ios-tools
+          df -h / | tail -1
+
+      - name: Install the host toolchain
+        run: |
+          set -euo pipefail
+          brew install make
+          python3 -m venv tools/env
+          printf '#!/bin/sh\nexec /opt/homebrew/opt/make/bin/gmake "$@"\n' > tools/env/bin/make
+          chmod +x tools/env/bin/make
+          ./bin/host python -m pip install --upgrade pip
+          ./bin/host python -m pip install -r tools/usb-requirements.txt
+          ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
+
+      - name: Fetch and verify the ipsw CLI
+        run: |
+          set -euo pipefail
+          url="https://github.com/blacktop/ipsw/releases/download/${IPSW_TAG}/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz"
+          curl -fsSL --retry 3 --max-time 600 -o "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" "$url"
+          got=$(shasum -a 256 "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" | cut -d' ' -f1)
+          echo "sha256 $got"
+          test "$got" = "$IPSW_SHA256" || { echo "FAILED: ipsw archive digest"; exit 1; }
+          tar -xzf "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" -C tools/env/ios-tools ipsw
+          chmod +x tools/env/ios-tools/ipsw
+
+      - name: Fetch the pinned iPhone18,3 24A446 components
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
+          ls -l cache/iphone18_3-24A446/
+
+      - name: Fetch and verify the OS and SystemOS volumes
+        run: |
+          set -euo pipefail
+          df -h / | tail -1
+          ./bin/host python tools/iphone_volumes.py 2>&1 | tail -20
+          ./bin/host python tools/verify_volumes.py OS SystemOS 2>&1 | tail -20
+          ls -l build/iphone-volumes/verified/
+
+      - name: Show the driver bound before seeding
+        run: |
+          set -euo pipefail
+          ./bin/host python - <<'PY'
+          import sys
+          sys.path.insert(0, 'tools')
+          import local_machine as lm
+          print('partition blocks      ', f'{lm.PARTITION_BLOCKS:,}')
+          print('log-reserve blocks    ', f'{lm.LOG_RESERVE_BLOCKS:,}')
+          print('24A446 imageBlocks    ', f'{lm.ROOT_IMAGE_BLOCKS_24A446:,}')
+          print('root tail blocks      ', f'{lm.ROOT_TAIL_BLOCKS:,}')
+          print('max windowBlocks      ', f'{lm.data_capacity_blocks():,}')
+          print('max logical bytes     ', f'{lm.data_capacity_bytes():,}',
+                f'({lm.data_capacity_bytes()/2**30:.4f} GiB)')
+          print('DATA_GIB              ', lm.DATA_GIB)
+          for gib in (15, 16):
+              try:
+                  lm.require_data_fits(gib * (1024 ** 3))
+                  print(f'  --gib {gib}: accepted')
+              except SystemExit as exc:
+                  print(f'  --gib {gib}: rejected - {str(exc)[:90]}')
+          PY
+
+      - name: Build the persistent APFS Data seed
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/day_make_data_seed.py --gib "${{ inputs.gib }}" 2>&1 | tail -30
+          ls -l build/vermeer-v57ap/day-bringup/ios27/
+
+      - name: Collect the seed
+        if: always()
+        run: |
+          set +e
+          mkdir -p seed-out
+          D=build/vermeer-v57ap/day-bringup/ios27
+          for f in "$D/vermeer-data-${{ inputs.gib }}gib.dbr" "$D/vermeer-data-${{ inputs.gib }}gib.json"; do
+            if [ -f "$f" ]; then
+              cp "$f" "seed-out/$(basename "$f")"
+              echo "collected $f"
+            else
+              echo "MISSING $f"
+            fi
+          done
+          {
+            echo "# 24A446 Data seed"
+            echo
+            echo "run: ${{ github.run_id }} attempt ${{ github.run_attempt }}"
+            echo "ref: ${{ inputs.ref }}  gib: ${{ inputs.gib }}"
+            echo "date: $(date -u +%FT%TZ)"
+            echo
+            echo "## files"
+            echo '```'
+            ls -l seed-out/ 2>/dev/null
+            echo '```'
+            echo
+            echo "## digests"
+            echo '```'
+            shasum -a 256 seed-out/* 2>/dev/null
+            echo '```'
+            echo
+            echo "## seed report"
+            echo '```'
+            cat "seed-out/vermeer-data-${{ inputs.gib }}gib.json" 2>/dev/null || echo "(none)"
+            echo '```'
+            echo
+            echo "## disk"
+            echo '```'
+            df -h / | tail -1
+            echo '```'
+          } > seed-out/REPORT.md
+          cat seed-out/REPORT.md
+
+      - name: Upload the seed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-data-seed-${{ inputs.gib }}gib
+          path: seed-out/
+          retention-days: 14
