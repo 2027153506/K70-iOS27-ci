@@ -21,16 +21,18 @@ UPSTREAM_BLOCKS = {'sda': 494739456 * 512, 'sde': 4710400 * 512}
 VERSION = 'OS3.0.318.0.WNKCNXM'
 ACTIVE_SLOT = 'a'
 
-# 来自旧工程 ios26/K70_复用资料与路线备忘.md §2.3（2026-12-19 实测）
-# /dev/block/sda 逻辑块 4096 B，共 124,322,816 块。
-# 注意上游用 *512 表达，本机逻辑块是 4096 B，乘数必须一起改。
-BLOCKS = {'sda': 124322816 * 4096}
+# 2026-12-20 只读采集实测（blockdev --getsize64 / --getss，root 只读）：
+#   sda 509,226,254,336 B，逻辑块 4096 B，共 124,322,816 块
+#   sde   2,411,724,800 B，逻辑块 4096 B，共     588,800 块
+# 注意上游用 *512 表达 256 GB 机型，本机是 512 GB 机型且逻辑块为 4096 B，乘数必须一起改。
+# sde 恰好等于上游硬编码值（4710400*512），只有 sda 需要适配。
+BLOCKS = {'sda': 124322816 * 4096, 'sde': 588800 * 4096}
 
-# sde 尺寸本机未测。留空表示「未确认」，boot_snapshot 会在读取前显式报错，
-# 而不是悄悄用上游的 256 GB 机型数值。
-BLOCKS_UNVERIFIED = {'sde'}
+# 已全部实测确认，没有未确认项了。
+BLOCKS_UNVERIFIED = set()
 
-# /dev/block/sda30 unixnu，4K LBA 闭区间
+# /dev/block/sda30 unixnu，4K LBA 闭区间。
+# 2026-12-20 从实时 GPT 主表独立读出，与旧工程备忘记录的区间逐字一致。
 UNIXNU_FIRST_LBA = 115_933_952
 UNIXNU_LAST_LBA = 124_322_559
 UNIXNU_BLOCKS = UNIXNU_LAST_LBA - UNIXNU_FIRST_LBA + 1          # 8,388,608
@@ -50,11 +52,15 @@ DATA_REGION_BLOCKS = LOG_WINDOW_REL_BLOCK - ROOT_CONTAINER_BLOCKS   # 4,684,288 
 # 在拿到 build/iphone-volumes/verified/OS.raw 之前，Data 容量不能定值。
 DATA_GIB = None
 
-# 318.0 的官方 OTA URL 尚未取得（update.miui.com 查询接口返回空）。
-# 留 None 表示「走手机端哈希基线」，见 stock_inputs 适配。
+# 318.0 的官方 OTA 尚未取得（update.miui.com 查询接口 6 种参数组合均返回空；
+# 手机端 updater 的 shared_prefs 也是空的）。
+#
+# 这两个值是 verify_stock.metadata() 的必需输入，缺了就让该脚本显式失败。
+# **不要**用手机端哈希顶替：手机端哈希只是「这台手机采集当时的实际内容」的
+# 来源与一致性证据，不能替代厂商 OTA 签名，报告里 ota_metadata_signature_verified
+# 必须保持 false。
 OTA_URL = None
 OTA_CERT_SHA256 = None
-OTA_PROTO_SHA256 = None
 
 
 def require_verified_blocks():
