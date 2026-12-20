@@ -12,7 +12,7 @@
 
 ## 最新进展一览（截至 2026-12-20）
 
-详见完整里程碑记录：[docs/PROGRESS.md](docs/PROGRESS.md) 与 `live120` 迭代说明：[ports/vermeer-v57ap-live120/README.md](ports/vermeer-v57ap-live120/README.md)。
+详见完整里程碑记录：[docs/PROGRESS.md](docs/PROGRESS.md)、**完整使用与构建教程：[docs/USAGE.md](docs/USAGE.md)** 以及 `live120` 迭代说明：[ports/vermeer-v57ap-live120/README.md](ports/vermeer-v57ap-live120/README.md)。
 
 | 子系统 | 当前状态 | 已核实进展 | 仍待完成 / 已知限制 |
 |---|---|---|---|
@@ -35,7 +35,8 @@
 ```text
 .
 ├── bin/                          # 宿主机入口、构建包装、USB 只读检测与离线校验脚本
-├── docs/                         # 移植可行性文档、M6 硬件指南与最新进度报告
+├── docs/                         # 移植可行性文档、M6 硬件指南、使用教程与最新进度报告
+│   ├── USAGE.md                  # 环境搭建、上游拉取、构建打包、临时引导、中继与退回教程
 │   └── PROGRESS.md               # 截至 2026-12-20 (live120cam15) 的详细里程碑日志
 ├── ports/
 │   ├── vermeer-v57ap/            # 早期 K70 国行板级 DTS、内存布局、APFS/卷只读校验
@@ -69,16 +70,55 @@
 
 ---
 
-## 环境与复现参考
+## 使用教程（快速上手）
 
-- **宿主机环境**：Apple Silicon Mac，Xcode 26.3，iPhoneOS SDK 26.2，Python 3.11+。
-- **敏感配置均通过环境变量传入**（源码中不含个人设备信息或局域网 IP）：
-  - `K70_USB_UDID`：目标设备的 40 位十六进制 USB `UniqueDeviceID`
-  - `K70_ABSINTHE_RELAY`：宿主机 Mac 中继地址（例如 `<YOUR_MAC_LAN_IP>:16969`）
-- **宿主机单元测试**：
-  ```sh
-  ./bin/host python -m unittest discover -s tests
-  ```
+完整操作步骤、上游拉取脚本、构建流水线、中继配置与常见问题排查请查看：**[📖 完整使用与构建教程（docs/USAGE.md）](docs/USAGE.md)**。
+
+### 核心流程速览
+
+1. **宿主机准备**（Apple Silicon Mac · Xcode 26.3 / iPhoneOS SDK 26.2 / Python 3.11+）：
+   ```sh
+   brew install llvm@22 lld@22 android-platform-tools libimobiledevice libusb python@3.11
+   python3.11 -m venv tools/env
+   ./bin/host python -m pip install -r tools/usb-requirements.txt
+   ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
+   ```
+2. **拉取固定提交的上游源码**：按 [docs/USAGE.md §3](docs/USAGE.md#3-拉取固定提交的上游源码src) 将下表 10 个上游仓库检出至 `src/`。
+3. **准备固件与只读设备核对**：通过 `tools/stock_inputs.py`、`tools/phone_inputs.py`、`tools/full_build_uefi.py`、`tools/day_make_data_seed.py` 准备本机 HyperOS OTA、iOS 27.0.1（`24A446`）组件、UEFI 与 30 GiB 持久 APFS Data 种子；连线检查手机身份（只读、不重启）：
+   ```sh
+   ./bin/k70-adb --usb-only shell getprop ro.product.device
+   ./bin/check-phone --usb-only
+   ```
+4. **配置环境变量并构建最新 `live120cam15` 镜像**（`ports/vermeer-v57ap-live120/`）：
+   ```sh
+   export K70_USB_UDID="<你的40位十六进制UDID>"
+   export K70_ABSINTHE_RELAY="<你的Mac局域网IP>:16969"
+   # 完整四步构建命令（live120cam13 内核 -> cam14 NativeAdrenoMetal -> cam15 Addon -> 打包镜像）见 docs/USAGE.md §5
+   ```
+5. **临时内存引导进入 iOS 27（严禁 `fastboot flash`）**：
+   ```sh
+   fastboot boot <打包产出的 live120cam15.img>
+   ```
+6. **原生 USB 配对、实时日志与 iCloud / App Store 签名中继**：
+   ```sh
+   # USB 配对与实时日志（k6usb=2）
+   idevicepair pair && idevicepair validate
+   idevicesyslog | grep -E "cameracaptured|k70-cam|native-metal|fuxi-appleid|appsync"
+
+   # 如需登录 iCloud / 加载 App Store，在同局域网 Mac 编译并运行签名中继
+   clang -fobjc-arc -framework Foundation -F/System/Library/PrivateFrameworks \
+     -o k70-absinthe-relay-v2 ports/vermeer-v57ap-live120/k70_absinthe_relay_v2.m
+   ./k70-absinthe-relay-v2 &
+   curl -sS http://<你的Mac局域网IP>:16969/healthz
+   ```
+7. **安全退回原厂 Android（HyperOS B 槽）**：
+   ```sh
+   idevicediagnostics restart   # 或在手机端直接正常关机/重启，自动回到原厂 HyperOS
+   ```
+8. **宿主机单元测试**：
+   ```sh
+   ./bin/host python -m unittest tests/test_bridge.py
+   ```
 
 ---
 
