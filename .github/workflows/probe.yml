@@ -104,74 +104,74 @@ jobs:
           done
           [ -x "$CLT/clang" ] && "$CLT/clang" --version 2>&1 | head -2
 
+      - name: Install the host tools the day route needs
+        run: |
+          set +e
+          echo "===== before ====="
+          for t in llvm-objdump llvm-objcopy fdtput dtc fdtoverlay mcopy; do
+            printf '%-14s %s\n' "$t" "$(command -v "$t" 2>/dev/null || echo MISSING)"
+          done
+          brew install llvm lld mtools dtc 2>&1 | tail -15
+          echo "===== after ====="
+          for t in llvm-objdump llvm-objcopy fdtput dtc fdtoverlay mcopy; do
+            printf '%-14s %s\n' "$t" "$(command -v "$t" 2>/dev/null || echo MISSING)"
+          done
+          # brew keg-only formulae are not on PATH by default
+          for f in llvm dtc; do
+            prefix=$(brew --prefix "$f" 2>/dev/null)
+            [ -n "$prefix" ] && echo "$prefix/bin" >> "$GITHUB_PATH"
+          done
+          echo "PATH additions written to GITHUB_PATH"
+
       - name: hdiutil and APFS probe
         run: |
           set +e
           work="$RUNNER_TEMP/apfs"
           rm -rf "$work"; mkdir -p "$work"
-          echo "===== hdiutil usage banner ====="
-          hdiutil 2>&1 | head -3
-          echo
           echo "===== create 64 MiB raw APFS image (UDTO) ====="
-          hdiutil create -size 64m -layout NONE -fs APFS -volname K70Probe -type UDTO "$work/seed.cdr" 2>&1 | tail -6
-          echo "exit=${PIPESTATUS[0]}"
-          ls -l "$work" 2>/dev/null
+          hdiutil create -size 64m -layout NONE -fs APFS -volname K70Probe -type UDTO "$work/seed.cdr" 2>&1 | tail -4
+          echo "create exit=${PIPESTATUS[0]}"
           echo
           echo "===== attach -plist ====="
           if hdiutil attach -nobrowse -owners on -plist "$work/seed.cdr" > "$work/attached.plist" 2> "$work/attach.err"; then
-            python3 - "$work/attached.plist" <<'PY'
+            python3 - "$work/attached.plist" <<'PY2'
           import plistlib, sys
           d = plistlib.loads(open(sys.argv[1], 'rb').read())
           for e in d.get('system-entities', []):
               print('  dev:', e.get('dev-entry'), ' mount:', e.get('mount-point'))
-          PY
+          PY2
           else
             echo "attach FAILED:"; cat "$work/attach.err"
           fi
           echo
-          echo "===== diskutil apfs list ====="
-          diskutil apfs list 2>&1 | head -40
-          echo
-          echo "===== resizeContainer probe ====="
-          store=$(python3 - "$work/attached.plist" <<'PY'
-          import plistlib, sys
+          echo "===== resolve the APFS container of the attached image ====="
+          container=$(python3 - "$work/attached.plist" <<'PY2'
+          import plistlib, subprocess, sys
           d = plistlib.loads(open(sys.argv[1], 'rb').read())
-          for e in d.get('system-entities', []):
-              dev = e.get('dev-entry', '')
-              if dev.startswith('/dev/disk') and 's' not in dev.rsplit('disk', 1)[-1]:
-                  print(dev.replace('/dev/', ''))
-          PY
-          )
-          echo "whole-disk store: ${store:-none}"
-          # Resolve the APFS container from the plain-text listing: the container line
-          # precedes its "Physical Store" line, so track the most recent container.
-          container=$(diskutil apfs list 2>/dev/null | python3 -c "
-          import sys
-          want = sys.argv[1] if len(sys.argv) > 1 else ''
-          cur = None
-          for line in sys.stdin:
-              s = line.strip()
-              if s.startswith('+-- Container ') or s.startswith('Container disk'):
-                  parts = s.split()
-                  for p in parts:
-                      if p.startswith('disk'):
-                          cur = p
-              if s.startswith('Physical Store') and want and want in s:
-                  print(cur or '')
-                  break
-          " "$store" | head -1)
-          if [ -z "$container" ]; then
-            container=$(diskutil apfs list -plist 2>/dev/null | python3 -c "
-          import plistlib, sys
-          want = sys.argv[1] if len(sys.argv) > 1 else ''
-          d = plistlib.loads(sys.stdin.buffer.read())
-          for c in d.get('Containers', []):
+          whole = [e['dev-entry'].replace('/dev/', '') for e in d.get('system-entities', [])
+                   if e.get('dev-entry', '').startswith('/dev/disk')
+                   and 's' not in e['dev-entry'].rsplit('disk', 1)[-1]]
+          if not whole:
+              sys.exit('no whole-disk device')
+          want = whole[0]
+          print('# whole disk:', want, file=sys.stderr)
+          out = subprocess.run(['diskutil', 'apfs', 'list', '-plist'],
+                               capture_output=True)
+          try:
+              listing = plistlib.loads(out.stdout)
+          except Exception as exc:
+              sys.exit('apfs list -plist failed: %r' % exc)
+          for c in listing.get('Containers', []):
               for s in c.get('PhysicalStores', []):
-                  if s.get('DeviceIdentifier') == want:
+                  if str(s.get('DeviceIdentifier', '')).startswith(want):
                       print(c.get('ContainerReference'))
-          " "$store" 2>/dev/null | head -1)
-          fi
+                      raise SystemExit
+          sys.exit('no container whose physical store starts with %s' % want)
+          PY2
+          )
           echo "container: ${container:-none}"
+          echo
+          echo "===== resizeContainer 0 (grow to fill the image) ====="
           if [ -n "$container" ]; then
             diskutil apfs resizeContainer "$container" 0 2>&1 | tail -6
             echo "resize exit=${PIPESTATUS[0]}"
@@ -180,7 +180,19 @@ jobs:
           fi
           echo
           echo "===== detach what this step attached ====="
-          if [ -n "$store" ]; then hdiutil detach "/dev/$store" -force 2>&1 | tail -2; fi
+          python3 - "$work/attached.plist" <<'PY2'
+          import plistlib, subprocess, sys
+          d = plistlib.loads(open(sys.argv[1], 'rb').read())
+          seen = []
+          for e in d.get('system-entities', []):
+              dev = e.get('dev-entry', '')
+              if dev.startswith('/dev/disk') and 's' not in dev.rsplit('disk', 1)[-1]:
+                  seen.append(dev)
+          for dev in sorted(seen, reverse=True):
+              r = subprocess.run(['hdiutil', 'detach', dev, '-force'],
+                                 capture_output=True, text=True)
+              print('detach', dev, 'exit', r.returncode, r.stdout.strip()[:120])
+          PY2
           echo
           echo "===== final disk ====="
           df -h / | tail -1
