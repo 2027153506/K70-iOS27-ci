@@ -253,9 +253,14 @@ jobs:
         run: |
           set +e
           mkdir -p board-out
-          for f in reports/vermeer-board.json reports/vermeer-uefi-memory.json \
+          # 真正编出来的二进制产物也要归档，否则白编。
+          for f in build/vermeer-v57ap/vermeer-cn-firmware.dtb \
+                   build/vermeer-v57ap/vermeer-cn-hardware.dtb \
+                   build/vermeer-v57ap/day-bringup/uefi/firmware/Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd \
+                   reports/vermeer-board.json reports/vermeer-uefi-memory.json \
                    reports/vermeer-firmware.json reports/day-uefi-build.json \
-                   ci-inputs/stock/merge-report.json ci-inputs/stock/merged.dtb; do
+                   ci-inputs/stock/merge-report.json ci-inputs/stock/merged.dtb \
+                   ci-inputs/stock-verification.json; do
             if [ -f "$f" ]; then
               cp "$f" "board-out/$(echo "$f" | tr '/' '_')"
               echo "collected $f"
