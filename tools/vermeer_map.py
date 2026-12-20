@@ -137,7 +137,9 @@ def check():
         require('VermeerBootMemoryDxe.inf' not in (FW/path_).read_text(),'dynamic low memory enabled')
     for name in ['USE_CUSTOM_DISPLAY_DRIVER','VERMEER_VENDOR_HW']:
         require(re.search('(?m)^ *'+name+r'\s*=\s*0\s*$',(FW/DSC).read_text()),'vendor drivers enabled')
-    report=dict(version=VERSION,stock_map_sha256=vendor['uefiplat.cfg']['sha256'],stock_matched_windows=windows,
+    # 本机适配：如实记录 OTA 签名门的未满足状态，供人工核对；不写成通过。
+    report=dict(version=VERSION,ota_gate_unmet=OTA_GATE_UNMET,
+        stock_map_sha256=vendor['uefiplat.cfg']['sha256'],stock_matched_windows=windows,
                 reference_count=len(original),candidate_count=len(staged),reference_conflicts=first,
                 candidate_fixed_conflicts=[],live_and_stock_reservations=65,fixed_ranges=sum(map(len,reserved.values())),
                 dynamic_memory_expansion=False,free_ranges={k:spans([r])[0] for k,r in regions.items()},

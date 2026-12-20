@@ -66,7 +66,8 @@ def build():
     print(' '.join(cmd),flush=True)
     subprocess.run(cmd,cwd=FW,env=env,check=True)
     require(FD.stat().st_size==fd['size'] and sha(FD)!=sha(UPSTREAM/FD.relative_to(FW)),'FD size or stale result')
-    save(REPORT/'vermeer-firmware.json',dict(uefi=PIN,edk=EDK,defines=defs,fd_bytes=FD.stat().st_size,fd_sha256=sha(FD),
+    import vermeer_map as _vm
+    save(REPORT/'vermeer-firmware.json',dict(uefi=PIN,edk=EDK,ota_gate_unmet=_vm.OTA_GATE_UNMET,defines=defs,fd_bytes=FD.stat().st_size,fd_sha256=sha(FD),
          patch=sha(LAB/'firmware.patch'),memory=sha(FW/MEM),target='vermeer 7.9.0 CN',hardware_tested=False,
          preflight='signed vendor_boot/dtbo plus live FDT, stock uefiplat and proc iomem',vendor_storage=False))
     print('PASS firmware',sha(FD))

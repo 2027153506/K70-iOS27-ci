@@ -48,7 +48,7 @@ DAY_EFI_ROOT = LAB / 'day-bringup/uefi/firmware'
 DAY_FD = DAY_EFI_ROOT / 'Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
 DAY_UEFI_REPORT = REPORT / 'day-uefi-build.json'
 
-# 本机适配：沿用旧 iOS 26 工程已实测的 8 GiB 方案（交接.md + build-early10.py）。
+# 本机适配：4 GiB，与上游 day 默认一致。窗口 6 GiB 见 local_machine.HIGH_WINDOW_SIZE。
 OWNED_MEMORY_SIZE = _lm.OWNED_MEMORY_SIZE
 SYNTHETIC_CHIP_ID = '4b37305635374150'  # Non-zero synthetic 64-bit platform seed for AKS wrapping
 
@@ -121,8 +121,6 @@ IOS27_BASE_ARGS = (
     'aks=1',
     'aks-sls=3',
     'vermeer_usb=1',
-    # 本机适配：DarwinBoot 需要 window-auto=0 才能落在实测高位 span，
-    # memory-outside=1 让内核采用低 2 GiB 之外的已保留段（与旧工程一致）。
 )
 
 VARIANTS = {

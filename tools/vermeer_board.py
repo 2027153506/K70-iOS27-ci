@@ -106,7 +106,9 @@ def main():
     info=touch(live,stock,hw,assets)
     # 本机适配：上游硬编码 (2, 54)；本机 bootloader 实际选中 (2, 53)。
     import local_machine as _lm
-    report=dict(version=VERSION,dtb_index=_lm.DTB_IDX,dtbo_index=_lm.DTBO_IDX,
+    import vermeer_map as _vm
+    report=dict(version=VERSION,ota_gate_unmet=_vm.OTA_GATE_UNMET,
+        dtb_index=_lm.DTB_IDX,dtbo_index=_lm.DTBO_IDX,
         live_sha256=sha(HANDSET/'live.dtb'),
         firmware_dtb_sha256=sha(FDT),xnu_dtb_sha256=sha(HW),firmware_nodes=len(stock),
         live_properties_included=APPROVED,chosen_properties=['phandle'],cpu_mpidrs=[hex(i<<8) for i in range(8)],

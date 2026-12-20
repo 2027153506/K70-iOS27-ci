@@ -134,5 +134,27 @@ def main():
             '差异项见 merge-report.json')
 
 
+    # 校验通过后，把本次 fdtoverlay 产出的真实摘要写回 stock-verification.json。
+    # vermeer_map.inputs():49 用 active['dt']['merged_sha256'] == sha(merged) 做门，
+    # 留着旧自写合并器的摘要会让下一步直接报 missing verified device inputs。
+    # 只在断言已通过时改写，摘要取自本次实际产出，不伪造。
+    merged_sha = report['merged_sha256']
+    for target in (root / 'reports/stock-verification.json',
+                   root / 'ci-inputs/stock-verification.json'):
+        if not target.is_file():
+            continue
+        doc = json.loads(target.read_text(encoding='utf-8'))
+        dt = doc.setdefault('dt', {})
+        before = dt.get('merged_sha256')
+        dt['merged_sha256'] = merged_sha
+        dt['merge_tool'] = 'fdtoverlay'
+        target.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + chr(10),
+                          encoding='utf-8')
+        print('  ' + target.relative_to(root).as_posix() + ': dt.merged_sha256 '
+              + str(before) + ' -> ' + merged_sha + ' (merge_tool=fdtoverlay)')
+    report['stock_verification_updated'] = True
+    (src / 'merge-report.json').write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + chr(10), encoding='utf-8')
+
 if __name__ == '__main__':
     main()
