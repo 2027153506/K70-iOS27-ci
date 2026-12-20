@@ -1,0 +1,13 @@
+#!/bin/bash
+set -eu
+umask 077
+BASE="$(cd "$(dirname "$0")/.." && pwd -P)"
+export K70_WORK="$BASE"
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export PATH="$BASE/bin/deny:$BASE/tools/env/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/opt/lld@22/bin:/usr/local/bin"
+export GIT_TERMINAL_PROMPT=0
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONNOUSERSITE=1
+export LC_ALL=en_US.UTF-8
+cd "$BASE"
+exec "$@"

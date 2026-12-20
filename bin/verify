@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+bin/host python -m pip check
+bin/host python tools/target.py
+bin/host python tools/board.py
+bin/host python tools/validate.py
+bin/host python -m unittest discover -v -s tests

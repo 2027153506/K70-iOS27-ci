@@ -1,0 +1,33 @@
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -3954,6 +3954,14 @@
+     * state that was known only at the end of the renderpass.  They will be
+     * called from tu6_render_tile().
+     */
++   /* A failed first BO reservation leaves cur null. Propagate before emitting
++    * CP_COND_REG_EXEC, even in a release build with assertions disabled. */
++   result = tu_cs_reserve_space(&cmd->tile_store_cs, 3);
++   if (result != VK_SUCCESS) {
++      mesa_loge("K70_CS_ALLOC tile_store rc=%d", (int)result);
++      vk_command_buffer_set_error(&cmd->vk, result);
++      return;
++   }
+    tu_cs_begin(&cmd->tile_store_cs);
+    tu6_emit_tile_store_cs<CHIP>(cmd, &cmd->tile_store_cs);
+    tu_cs_end(&cmd->tile_store_cs);
+@@ -4634,6 +4642,14 @@
+    tu_cache_init(&cmd_buffer->state.renderpass_cache);
+    cmd_buffer->usage_flags = pBeginInfo->flags;
+ 
++   /* The affected draw stream is at +0xc270 on the captured build.
++    * Keep other streams lazy so empty command lists do not pin extra BOs. */
++   VkResult draw_rc = tu_cs_reserve_space(&cmd_buffer->draw_cs, 3);
++   if (draw_rc != VK_SUCCESS) {
++      mesa_loge("K70_CS_ALLOC draw rc=%d", (int)draw_rc);
++      vk_command_buffer_set_error(&cmd_buffer->vk, draw_rc);
++      return draw_rc;
++   }
+    tu_cs_begin(&cmd_buffer->cs);
+    tu_cs_begin(&cmd_buffer->draw_cs);
+    tu_cs_begin(&cmd_buffer->draw_epilogue_cs);

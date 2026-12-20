@@ -1,0 +1,17 @@
+version = 1
+[boot]
+default = "reset"
+timeout = -1
+fallback_timeout = 30
+[kits]
+autoload = false
+[[entry]]
+id = "reset"
+type = "action"
+title = "Restart"
+action = "reset"
+[[entry]]
+id = "shutdown"
+type = "action"
+title = "Power off"
+action = "shutdown"

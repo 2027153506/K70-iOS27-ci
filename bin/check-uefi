@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+id=ipados-27.0.1-24A446
+out=build/reference
+mkdir -p "$out"
+test "$(git -C src/uefi-vermeer rev-parse --short=7 HEAD)" = "1942071"
+test "$(shasum -a 256 src/UniXNU-vermeer/firmware/dtb/vermeer.dtb | cut -d ' ' -f1)" = b983bc0d5d3b21b3eeb6dd2cb1531082501228a724815cbc3112f842fd7a958c
+bin/host python src/UniXNU/unixnu bootimg --os "$id" -D src/UniXNU-vermeer --uefi src/uefi-vermeer --dtb src/UniXNU-vermeer/firmware/dtb/vermeer.dtb --ramdisk none --output "$out/vermeer-menu-only.reference.img"
+bin/host python tools/validate.py

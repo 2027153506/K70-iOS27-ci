@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "Local ADB and fastboot are disabled in this build context." >&2
+exit 77

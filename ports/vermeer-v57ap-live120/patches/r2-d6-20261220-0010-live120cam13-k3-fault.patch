@@ -1,0 +1,20 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -551,7 +551,17 @@
+ static void
+ arm64_implementation_specific_error(arm_saved_state_t *state, uint64_t esr, vm_offset_t far)
+ {
++#if DEVELOPMENT || DEBUG
++	if (ESR_EC(esr) == ESR_EC_DABORT_EL1 && state != NULL && is_saved_state64(state)) {
++		extern volatile uint32_t k70_ife_last_op;
++		/* A phase/offset and page offsets only. No user data or physical addresses. */
++		panic_plain("Unhandled implementation specific error k70op=%x iss=%x pc_lo=%x off=%x\n",
++		    k70_ife_last_op, (unsigned)ESR_ISS(esr),
++		    (unsigned)(get_saved_state_pc(state) & 0xffff), (unsigned)(far & 0xfff));
++	}
++#else
+ #pragma unused (state, esr, far)
++#endif
+ 	panic_plain("Unhandled implementation specific error\n");
+ }
+ 

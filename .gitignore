@@ -1,0 +1,17 @@
+/src/
+/build/
+/cache/
+/logs/
+/private/
+/reports/
+/tools/env/
+*.pyc
+__pycache__/
+.DS_Store
+*.img
+*.fat
+*.ipsw
+*.dbr
+*.macho
+*.log
+*.ips

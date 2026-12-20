@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+# Apple Clang 17 rejects newer diagnostic switches under -Werror.
+remove=""
+for flag in -Wno-unnecessary-virtual-specifier -Wno-ms-bitfield-padding; do
+  if ! bin/host clang++ -fsyntax-only -x c++ -Werror "$flag" /dev/null 2>/dev/null; then
+    remove="$remove x$flag"
+  fi
+done
+if [ -n "$remove" ]; then export CCC_OVERRIDE_OPTIONS="#$remove"; fi
+bin/host clang++ -Werror -fsyntax-only -x c++ -Wno-unnecessary-virtual-specifier -Wno-ms-bitfield-padding /dev/null
+exec bin/host python src/UniXNU/unixnu build kernel -D src/UniXNU-vermeer --os ipados-27.0.1-24A446 --skip-prelink -j 6

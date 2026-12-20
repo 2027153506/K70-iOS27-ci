@@ -1,0 +1,16 @@
+{
+  "inputs": {
+    "kernelcache_sha256": "349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3",
+    "entry": "com.apple.kernel"
+  },
+  "functions": [
+    {
+      "original": "0xfffffe000b2a51e0",
+      "original_size": 384,
+      "original_sha256": "46f6c0b48893b7118644e48f219da2ee1321d4a9f138092b1b3090d261191852",
+      "native_symbol": "__ZN8OSSymbol17withCStringNoCopyEPKc",
+      "evidence": "OSSymbol.cpp at ac9718fb1af618d5ce8678d0dc6e8a58f252216f lines 424-435 and 438-531. The paired withString at 0xfffffe000b2a5104 has two destination constructors. The withCString site at 0xfffffe000b2a5360 allocates and copies a C string. The other site calls strnlen, OSSymbolPool::findSymbol and OSSymbolPool::insertSymbol without kalloc_ext or memcpy, as does the unique withCStringNoCopy definition in both our native and RELEASE/LTO builds. All three donor functions are bounded by LC_FUNCTION_STARTS. Valid only for this v57ap input."
+    }
+  ],
+  "data": []
+}

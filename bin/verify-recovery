@@ -1,0 +1,19 @@
+#!/bin/bash
+# Offline only. No ADB, Fastboot, USB access, firmware export or partition writes.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--full" ) ]]; then
+    echo 'Usage: bin/verify-recovery [--full]' >&2
+    exit 2
+fi
+/usr/bin/shasum -a 256 --quiet -c reports/recovery-20261215.sha256
+echo 'PASS recovery file hashes'
+bin/host python tools/recovery_gpt.py
+bin/host python tools/menu_idle.py
+bin/host python tools/menu_oneshot.py verify
+bin/host python -m unittest discover -s tests -p 'test_recovery*.py'
+if [[ $# -eq 1 ]]; then
+    bin/host python tools/verify_recovery_kit.py
+fi
+echo 'PASS offline verification only. No hardware boot or recovery was attempted.'

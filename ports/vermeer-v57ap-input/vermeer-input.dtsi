@@ -1,0 +1,73 @@
+// Candidate only. Keep both devices disabled until power, pinctrl, IRQ,
+// timing and protocol have been independently verified on this handset.
+// Android input and SPI topology: 23113RKC6C, MP 7.9.0, DTB 2, DTBO 54.
+// Window, pin groups, IRQ, supplies and clock cap from the CN MP 7.9.0 live DTB.
+/ {
+    vermeer_avdd: regulator-touch-avdd {
+        regulator-name = "pm_humu_l2";
+        regulator-min-microvolt = <3008000>;
+        regulator-max-microvolt = <3200000>;
+        status = "disabled";
+    };
+    vermeer_vdd: regulator-touch-vdd {
+        regulator-name = "pm_humu_l12";
+        regulator-min-microvolt = <1800000>;
+        regulator-max-microvolt = <1800000>;
+        status = "disabled";
+    };
+    soc {
+        vermeer_tlmm: pinctrl@f000000 {
+            compatible = "qcom,kalama-pinctrl-v2";
+            reg = <0 0xf000000 0 0x1000000>;
+            gpio-controller;
+            #gpio-cells = <2>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            #address-cells = <0>;
+            status = "disabled";
+            vermeer_bus_pins: spi-active {
+                miso { pins = "gpio44"; function = "qup1_se4_l0"; };
+                mosi { pins = "gpio45"; function = "qup1_se4_l1"; };
+                clk { pins = "gpio46"; function = "qup1_se4_l2"; };
+                cs { pins = "gpio47"; function = "qup1_se4_l3"; };
+            };
+            vermeer_touch_pins: touch-active {
+                pins = "gpio25", "gpio24";
+                function = "gpio";
+            };
+        };
+        spi@a90000 {
+            compatible = "qcom,spi-geni";
+            reg = <0 0xa90000 0 0x4000>;
+            reg-names = "se_phys";
+            interrupts = <0 357 4 0>;
+            pinctrl-names = "default";
+            pinctrl-0 = <&vermeer_bus_pins>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+            status = "disabled";
+            goodix@0 {
+                compatible = "xiaomi,vermeer-spi";
+                reg = <0>;
+                spi-max-frequency = <15000000>;
+                interrupt-parent = <&vermeer_tlmm>;
+                interrupts = <25 8200>;
+                goodix,irq-gpio = <&vermeer_tlmm 25 8200>;
+                goodix,reset-gpio = <&vermeer_tlmm 24 0>;
+                goodix,irq-flags = <2>;
+                goodix,firmware-name = "goodix_firmware_vermeer";
+                goodix,config-name = "goodix_cfg_group_vermeer";
+                goodix,panel-max-w = <255>;
+                goodix,panel-max-p = <4096>;
+                avdd-supply = <&vermeer_avdd>;
+                vdd-supply = <&vermeer_vdd>;
+                pinctrl-names = "pmx_ts_active";
+                pinctrl-0 = <&vermeer_touch_pins>;
+                goodix,panel-max-x = <143999>;
+                goodix,panel-max-y = <319999>;
+                goodix,super-resolution-factor = <100>;
+                status = "disabled";
+            };
+        };
+    };
+};

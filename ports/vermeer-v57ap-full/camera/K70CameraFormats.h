@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// FourCC constants only (zero synthetic pixel generators).
+#pragma once
+#include <stdint.h>
+
+enum {
+    FUXI_PIXFMT_420F = 0x34323066u,
+    FUXI_PIXFMT_420V = 0x34323076u,
+    FUXI_PIXFMT_X420 = 0x78343230u,
+    FUXI_PIXFMT_XF20 = 0x78663230u,
+    FUXI_PIXFMT_X422 = 0x78343232u,
+    FUXI_PIXFMT_L008 = 0x4c303038u,
+    FUXI_PIXFMT_L016 = 0x4c303136u,
+    FUXI_PIXFMT_JSPP = 0x6a737070u,
+    FUXI_PIXFMT_BGRA = 0x42475241u,
+    FUXI_PIXFMT_HDEP = 0x68646570u,
+    FUXI_PIXFMT_FDEP = 0x66646570u,
+    FUXI_PIXFMT_HDIS = 0x68646973u,
+    FUXI_PIXFMT_FDIS = 0x66646973u,
+    FUXI_PIXFMT_BGG4 = 0x62676734u,
+    FUXI_PIXFMT_RGG4 = 0x72676734u,
+    FUXI_PIXFMT_GRB4 = 0x67726234u,
+    FUXI_PIXFMT_GBR4 = 0x67627234u,
+    FUXI_PIXFMT_BP10 = 0x62703130u,
+    FUXI_PIXFMT_BP12 = 0x62703132u,
+    FUXI_PIXFMT_BP14 = 0x62703134u,
+    FUXI_PIXFMT_RGGB = 0x72676762u,
+    FUXI_PIXFMT_BXC8 = 0x62786338u,
+};
+
+static inline int fuxi_camera_is_10bit_biplanar(uint32_t pixfmt) {
+    return (pixfmt == FUXI_PIXFMT_X420 || pixfmt == FUXI_PIXFMT_XF20 || pixfmt == FUXI_PIXFMT_X422);
+}

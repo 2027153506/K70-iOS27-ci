@@ -1,0 +1,30 @@
+Accept both gpu-addon=1 and sheng-gpu-addon=1 in native_gpu_addon_prepare and log unpack/mount status.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8646,16 +8646,21 @@ static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+ 	uint32_t enabled = 0;
+-	if (!PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) {
++	if (!PE_parse_boot_argn("gpu-addon", &enabled, sizeof(enabled))) {
++		PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled));
++	}
++	if (enabled != 1) {
+ 		return;
+ 	}
+ 	native_gpu_addon_install(p, scratch);
+ 	static const char extensions_source[] = "/private/var/ngpu/addons", extensions_point[] = "/System/Library/Extensions";
+ 	static const char daemons_source[] = "/private/var/ngpu/daemons", daemons_point[] = "/System/Library/LaunchDaemons";
+ 	native_gpu_addon_mount(p, scratch, 0x400, extensions_source, sizeof(extensions_source), extensions_point,
+-	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalA10.bundle",
++	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalG18P.bundle",
+ 	    "/System/Library/Extensions/NativeAdrenoMetal.bundle/Info.plist", &native_gpu_addon_stage,
+ 	    &native_gpu_addon_status);
++	printf("[k70-addon] install files=%d written=%d same=%d failed=%d err=%d ext_mount=%d/%d\n",
++	    native_gpu_addon_files, native_gpu_addon_written, native_gpu_addon_same, native_gpu_addon_failed,
++	    native_gpu_addon_error, native_gpu_addon_stage, native_gpu_addon_status);
+ 	native_gpu_addon_mount(p, scratch, 0x600, daemons_source, sizeof(daemons_source), daemons_point, sizeof(daemons_point),
+ 	    "/System/Library/LaunchDaemons/com.apple.backboardd.plist",
+ 	    "/System/Library/LaunchDaemons/org.blu-sharky.adrenoprobed.plist", &native_gpu_addon2_stage, &native_gpu_addon2_status);

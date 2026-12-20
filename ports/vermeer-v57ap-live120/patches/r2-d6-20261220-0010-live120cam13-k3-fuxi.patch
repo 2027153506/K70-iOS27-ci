@@ -1,0 +1,91 @@
+--- a/BootWatchdogPolicy.c
++++ b/BootWatchdogPolicy.c
+@@ -19,9 +19,9 @@
+ static const char lite_jobs[] =
+  "com.apple.locationd,com.apple.CommCenter,"
+  "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,com.apple.icloud.searchpartyd,"
+- "com.apple.findmy.findmybeaconingd,com.apple.familycircled,com.apple.financed,com.apple.softwareupdateservicesd,"
++ "com.apple.findmy.findmybeaconingd,com.apple.financed,com.apple.softwareupdateservicesd,"
+  "com.apple.ndoagent,com.apple.biomesyncd,com.apple.email.maild,com.apple.eyereliefd,"
+- "com.apple.fairplayd.A2,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
++ "com.apple.fairplayd.A2,com.apple.fairplayd.H2,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
+  "com.apple.PerfPowerServices,com.apple.PerfPowerServicesExtended,com.apple.perfpowermetricd,com.apple.siriinferenced,"
+  "com.apple.siriknowledged,com.apple.siriactionsd,com.apple.duetexpertd,com.apple.modelcatalogd,"
+  "com.apple.coresymbolicationd,com.apple.aonsensed,"
+--- a/fuxi-adreno-sandbox.patch
++++ b/fuxi-adreno-sandbox.patch
+@@ -21,7 +21,7 @@
+  	proc_selfname(name, sizeof(name));
+  	for (const char * at = list->getCStringNoCopy(); *at;) {
+  		size_t length = 0;
+-@@ -4407,6 +4411,15 @@ native_sandbox_grant(IOService * service)
++@@ -4407,6 +4411,22 @@ native_sandbox_grant(IOService * service)
+  	return false;
+  }
+  
+@@ -33,11 +33,18 @@
+ +	IOUserClient * client = OSDynamicCast(IOUserClient, (OSObject *) obj);
+ +	return client && (0 == strcmp(client->getMetaClass()->getClassName(), "AGXDeviceUserClient") || 0 == strcmp(client->getMetaClass()->getClassName(), "ShengAudioUserClient"));
+ +}
+++extern "C" boolean_t native_camera_connect_granted(io_object_t obj);
+++extern "C" boolean_t
+++native_camera_connect_granted(io_object_t obj)
+++{
+++	IOUserClient * client = OSDynamicCast(IOUserClient, (OSObject *) obj);
+++	return client && 0 == strcmp(client->getMetaClass()->getClassName(), "AppleCameraUserClient");
+++}
+ +
+  kern_return_t
+  is_io_service_open_extended(
+  	io_object_t _service,
+-@@ -6925,7 +6938,8 @@ native_mobile_graphics_client_probe(void)
++@@ -6925,7 +6945,8 @@ native_mobile_graphics_client_probe(void)
+  		native_mobile_graphics_client_meta = (uintptr_t)client->getMetaClass();
+  		native_mobile_graphics_client_size = client->getMetaClass()->getClassSize();
+  		native_mobile_graphics_client_init = client->init();
+--- a/fuxi-appleid-compat-inject.patch
++++ b/fuxi-appleid-compat-inject.patch
+@@ -4,7 +4,7 @@
+ index 2467b24..a7f393b 100644
+ --- a/bsd/kern/kern_exec.c
+ +++ b/bsd/kern/kern_exec.c
+-@@ -2044,6 +2044,54 @@ grade:
++@@ -2044,6 +2044,64 @@ grade:
+  	}
+  #endif
+  
+@@ -34,6 +34,16 @@
+ +						"/Applications/Preferences.app/Preferences",
+ +						"/System/Applications/Preferences.app/Preferences",
+ +						"/Applications/AppStore.app/AppStore",
+++						"/usr/libexec/appleaccountd",
+++						"/System/Library/PrivateFrameworks/FamilyCircle.framework/familycircled",
+++						"/System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd",
+++						"/System/Library/PrivateFrameworks/iCloudNotification.framework/ind",
+++						"/System/Library/PrivateFrameworks/CoreCDP.framework/cdpd",
+++						"/usr/libexec/findmydeviced",
+++						"/usr/libexec/findmylocated",
+++						"/System/Library/PrivateFrameworks/AppleMediaServicesUI.framework/amsengagementd",
+++						"/System/Library/Frameworks/StoreKit.framework/Support/storekitd",
+++						"/System/Library/PrivateFrameworks/AppStoreComponents.framework/Support/appstorecomponentsd",
+ +					};
+ +					for (size_t i = 0; i < sizeof(fuxi_appleid_targets) / sizeof(fuxi_appleid_targets[0]); ++i) {
+ +						if (strcmp(fpath, fuxi_appleid_targets[i]) == 0) {
+@@ -59,7 +69,7 @@
+  	/* Copy in arguments/environment from the old process */
+  	error = exec_extract_strings(imgp);
+  	if (error) {
+-@@ -6897,6 +6945,50 @@ exec_extract_strings(struct image_params *imgp)
++@@ -6897,6 +6955,50 @@ exec_extract_strings(struct image_params *imgp)
+  		imgp->ip_envc++;
+  	}
+  
+@@ -110,7 +120,7 @@
+  	/* Save space for envv[] NULL terminator */
+  	if (imgp->ip_argspace < new_ptr_size) {
+  		error = E2BIG;
+-@@ -8791,6 +8883,20 @@ done:
++@@ -8791,6 +8893,20 @@ done:
+  		}
+  	}
+  

@@ -1,0 +1,57 @@
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -311,7 +311,7 @@
+     compile_from_record(cxx_rec, pkg / 'K70HidInputProbe.cpp', OUT / 'K70HidInputProbe.o', extra=['-I', pkg], is_cpp=True)
+     compile_from_record(cxx_rec, pkg / 'K70TouchProbe.cpp', OUT / 'K70TouchProbe.o', extra=touch_inc, is_cpp=True)
+     compile_from_record(cxx_rec, pkg / 'K70ButtonProbe.cpp', OUT / 'K70ButtonProbe.o', extra=['-I', pkg], is_cpp=True)
+-    compile_from_record(cxx_rec, pkg / 'K70HapticsProbe.cpp', OUT / 'K70HapticsProbe.o', extra=['-I', pkg], is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70HapticsProbe.cpp', OUT / 'K70HapticsProbe.o', extra=['-I', pkg] + ['-Oz'], is_cpp=True)
+     compile_from_record(cxx_rec, pkg / 'K70Backlight.cpp', OUT / 'K70Backlight.o', extra=['-I', pkg], is_cpp=True)
+     compile_from_record(cxx_rec, pkg / 'K70BacklightProbe.cpp', OUT / 'K70BacklightProbe.o', extra=['-I', pkg], is_cpp=True)
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+@@ -383,7 +383,7 @@
+         iris / 'kernel/VtHost.cpp',
+         iris / 'kernel/VtParavirt.cpp',
+     ):
+-        compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc, is_cpp=True)
++        compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc + (["-Oz"] if src.name=="VtHost.cpp" else []) + (["-DK70_IRIS_REPLY=1"] if src.name=="K70VideoProbe.cpp" else []), is_cpp=True)
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+          '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp', OUT / 'VtParavirt.o', OUT / 'VtParavirt.late.o'])
+     video_objects += [
+@@ -399,8 +399,8 @@
+     wifi_dir = repo_root / 'build/vermeer-v57ap/full-bringup/feeds/Ath12kWifi'
+     require((wifi_dir / 'include/nw_abi.h').is_file(), f'missing {wifi_dir}/include/nw_abi.h (Ath12kWifi)')
+     wifi_inc = ['-I', pkg, '-I', wifi_dir / 'include', '-Wno-error', '-w']
+-    compile_from_record(cxx_rec, pkg / 'K70WifiProbe.cpp', OUT / 'K70WifiProbe.o', extra=wifi_inc, is_cpp=True)
+-    compile_from_record(cxx_rec, pkg / 'WifiNet.cpp', OUT / 'WifiNet.o', extra=wifi_inc, is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70WifiProbe.cpp', OUT / 'K70WifiProbe.o', extra=wifi_inc + ['-Oz'], is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'WifiNet.cpp', OUT / 'WifiNet.o', extra=wifi_inc + ['-Oz'], is_cpp=True)
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+          '--globalize-symbol=__GLOBAL__sub_I_WifiNet.cpp', OUT / 'WifiNet.o', OUT / 'WifiNet.late.o'])
+     wifi_objects = [OUT / 'K70WifiProbe.o', OUT / 'WifiNet.late.o']
+@@ -443,11 +443,11 @@
+         pkg / 'K70Aw882xx.c',
+     ):
+         dst = OUT / (src.stem + '.o')
+-        compile_from_record(c_rec, src, dst, extra=audio_c_inc, is_cpp=False)
++        compile_from_record(c_rec, src, dst, extra=audio_c_inc + (["-Oz"] if src.name=="ShengAudioReach.c" else []), is_cpp=False)
+         audio_objects.append(dst)
+     audio_cpp_inc = ['-I', pkg, '-Wno-pointer-bool-conversion', '-Wno-tautological-pointer-compare', '-Wno-error', '-w']
+-    compile_from_record(cxx_rec, pkg / 'K70AudioProbe.cpp', OUT / 'K70AudioProbe.o', extra=audio_cpp_inc, is_cpp=True)
+-    compile_from_record(cxx_rec, pkg / 'ShengAudioService.cpp', OUT / 'ShengAudioService.o', extra=audio_cpp_inc, is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70AudioProbe.cpp', OUT / 'K70AudioProbe.o', extra=audio_cpp_inc + ['-Oz'], is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'ShengAudioService.cpp', OUT / 'ShengAudioService.o', extra=audio_cpp_inc + ['-Oz'], is_cpp=True)
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+          '--globalize-symbol=__GLOBAL__sub_I_ShengAudioService.cpp',
+          OUT / 'ShengAudioService.o', OUT / 'ShengAudioService.late.o'])
+@@ -455,8 +455,8 @@
+ 
+     # M6 Camera (WL2868C + CAMCC + CCI0/1/2 + AppleCamera), ADSP SSC SEE QRTR Sensors, Goodix Optical Fingerprint
+     m6_inc = ['-I', pkg, '-Wno-pointer-bool-conversion', '-Wno-tautological-pointer-compare', '-Wno-error', '-w']
+-    compile_from_record(cxx_rec, pkg / 'K70CameraProbe.cpp', OUT / 'K70CameraProbe.o', extra=m6_inc, is_cpp=True)
+-    compile_from_record(cxx_rec, pkg / 'K70CameraService.cpp', OUT / 'K70CameraService.o', extra=m6_inc, is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70CameraProbe.cpp', OUT / 'K70CameraProbe.o', extra=m6_inc + ['-I',plat,'-I',ROOT/'kits/ArmSmmu4K'] + ['-I',iris/'include','-I',iris/'shim','-I',iris/'deps/linux/drivers/media/platform/qcom/iris'] + ['-Oz', '-DK70_IMX_TEST=23', '-DK70_SUPPLY_STAGE=11', '-DK70_RX_JOIN=5', '-DK70_IRIS_REPLY=1', '-DK70_RX_PM=1', '-DK70_RX_LATCH=1', '-DK70_RX_DEFER=1', '-DK70_RX_CACHE=1', '-DK70_CAMERA_KERNEL_CACHE=1', '-DK70_RX_WMCTL=1', '-DK70_RX_STREAMIRQ=1', '-DK70_RX_CAPTURE=1', '-DK70_RX_LIVE=1', '-DK70_RX_BIND=1', '-DK70_BANK_SURVEY=7', '-DK70_BUFFER_PROOF=1', '-DK70_RX_PATH=1', '-DK70_PARKED_SPI=1', '-DK70_IFE_PROFILE=13', '-DK70_C1_STARTS=2', '-DK70_C1_PAIRS=4'], is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70CameraService.cpp', OUT / 'K70CameraService.o', extra=m6_inc + ['-Oz', '-DK70_RX_LIVE=1'], is_cpp=True)
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+          '--globalize-symbol=__GLOBAL__sub_I_K70CameraService.cpp',
+          OUT / 'K70CameraService.o', OUT / 'K70CameraService.late.o'])

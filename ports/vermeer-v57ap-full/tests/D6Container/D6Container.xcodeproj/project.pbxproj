@@ -1,0 +1,61 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        F00000000000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = F00000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = "zh-Hans";
+            hasScannedForEncodings = 0;
+            knownRegions = ("zh-Hans", Base);
+            mainGroup = F00000000000000000000003;
+            productRefGroup = F00000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (F00000000000000000000005);
+        };
+        F00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (F00000000000000000000006); defaultConfigurationName = Release;};
+        F00000000000000000000003 = {isa = PBXGroup; children = (F00000000000000000000007, F00000000000000000000004); sourceTree = "<group>";};
+        F00000000000000000000004 = {isa = PBXGroup; children = (F00000000000000000000008); name = Products; sourceTree = "<group>";};
+        F00000000000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = F00000000000000000000009;
+            buildPhases = (F0000000000000000000000A, F0000000000000000000000B);
+            buildRules = ();
+            dependencies = ();
+            name = D6Container;
+            productName = D6Container;
+            productReference = F00000000000000000000008;
+            productType = "com.apple.product-type.application";
+        };
+        F00000000000000000000006 = {isa = XCBuildConfiguration; buildSettings = {
+            IPHONEOS_DEPLOYMENT_TARGET = 16.6;
+            SDKROOT = iphoneos;
+            SWIFT_VERSION = 5.0;
+            CLANG_ENABLE_MODULES = YES;
+        }; name = Release;};
+        F00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D6Container.swift; sourceTree = "<group>";};
+        F00000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = D6Container.app; sourceTree = BUILT_PRODUCTS_DIR;};
+        F00000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (F0000000000000000000000C); defaultConfigurationName = Release;};
+        F0000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F0000000000000000000000D); runOnlyForDeploymentPostprocessing = 0;};
+        F0000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+        F0000000000000000000000C = {isa = XCBuildConfiguration; buildSettings = {
+            CURRENT_PROJECT_VERSION = 1;
+            MARKETING_VERSION = 1.0;
+            GENERATE_INFOPLIST_FILE = YES;
+            INFOPLIST_KEY_CFBundleDisplayName = "K70 容器测试";
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            PRODUCT_BUNDLE_IDENTIFIER = local.vermeer.D6Container;
+            PRODUCT_NAME = D6Container;
+            TARGETED_DEVICE_FAMILY = 1;
+            SUPPORTED_PLATFORMS = iphoneos;
+            SUPPORTS_MACCATALYST = NO;
+        }; name = Release;};
+        F0000000000000000000000D = {isa = PBXBuildFile; fileRef = F00000000000000000000007;};
+    };
+    rootObject = F00000000000000000000001;
+}

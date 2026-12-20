@@ -1,0 +1,17 @@
+#!/bin/bash
+# Offline only. Validate original receipts and the two separately built diagnostics.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+if [ "$#" -ne 0 ]; then echo "usage: bin/verify-migration" >&2; exit 2; fi
+/usr/bin/shasum -a 256 --quiet -c reports/vermeer-trial-20261214.sha256
+/usr/bin/shasum -a 256 --quiet -c reports/ksu-20261214.sha256
+/usr/bin/shasum -a 256 --quiet -c reports/migration-20261214.sha256
+echo 'PASS saved USB, system media, board and build evidence'
+bin/host python tools/ram_trial.py verify
+bin/host python tools/ram_trial.py --long verify
+bin/host python tools/menu_dispatch.py
+bin/host python tools/display_trace.py verify
+bin/host python tools/volume_read.py replay
+bin/host python tools/verify_migration.py
+bin/host python -m unittest discover -v -s tests

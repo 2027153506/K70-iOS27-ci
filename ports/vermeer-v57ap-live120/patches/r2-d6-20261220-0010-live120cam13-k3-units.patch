@@ -1,0 +1,12 @@
+--- a/scripts/build_k70_ath12k_wifi.py
++++ b/scripts/build_k70_ath12k_wifi.py
+@@ -65,6 +65,9 @@
+     dependencies = raw_obj.with_suffix('.d')
+     identity = raw_obj.with_suffix('.inputs.json')
+     command = [clang, '-c', *extra, *flags, '-MD', '-MF', str(dependencies), str(src), '-o', str(raw_obj)]
++    if obj.stem in ('ath12k_wmi', 'ath12k_mac', 'mac80211_mlme', 'mac80211_tx', 'nw_awdl_bridge', 'generated_cfg80211-native-events', 'mhi_pm', 'mac80211_rx', 'lx_rt', 'nw_mainline', 'mac80211_util', 'cfg80211_reg', 'cfg80211_scan', 'mhi_main', 'w7_dp_rx', 'mac80211_chan', 'ath12k_core', 'nw_awdl_proto', 'mac80211_sta_info', 'nw_cfg80211_control', 'mac80211_cfg', 'ath12k_dp_rx', 'nw_control', 'mac80211_tdls', 'cfg80211_chan', 'mac80211_iface', 'ath12k_dp', 'cfg80211_mlme', 'w7_dp_mon', 'cfg80211_util', 'mac80211_ibss', 'nw_p2p_awdl', 'cfg80211_sme', 'cfg80211_core', 'nw_wifi', 'ath12k_dp_mon', 'mac80211_parse', 'nw_netdev', 'ath12k_ce', 'ath12k_reg', 'ath12k_dp_peer', 'nw_net', 'ath12k_qmi', 'ath12k_pci', 'mhi_boot', 'mac80211_main', 'mac80211_status', 'mac80211_tkip', 'mac80211_wpa', 'w7_hal', 'ath12k_htc', 'mac80211_ocb', 'mhi_init', 'mac80211_agg-tx', 'ath12k_dp_htt', 'w7_dp_tx', 'ath12k_peer', 'mac80211_michael', 'mac80211_rate', 'ath12k_dbring', 'crypto_aes-ccm', 'w7_hal_rx'):
++        assert command.count('-Os') == 1
++        command[command.index('-Os')] = '-Oz'
+     if raw_obj.exists() and identity.exists():
+         record = json.loads(identity.read_text())
+         if record.get('schema') == 1 and record.get('command') == command and record.get('object_sha256') == hashlib.sha256(raw_obj.read_bytes()).hexdigest() and all(

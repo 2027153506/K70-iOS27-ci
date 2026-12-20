@@ -1,0 +1,205 @@
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -201,6 +201,12 @@
+ struct ArmCpuSpi {uint32_t id; void (*handler) (void *); void *context; volatile uint64_t count;};
+ static ArmCpuSpi gSpi[ARMCPU_SPI_SLOTS];
+ static uint32_t gSpiRoutes[1024];
++// Only the serialized publisher adds a bit, before publishing gSpiRoutes.
++// Keep the slot immutable, like the handler and the context.
++static uint32_t gParkedSlots;
++static uint32_t gDeferredSlots;
++static uint32_t gStartedSlots;
++static_assert(ARMCPU_SPI_SLOTS<=32, "SPI route width");
+ static volatile uint32_t gSpiUsed = 0;
+ static uint64_t gBootAffinity = 0;
+ static IOLock *gSpiRegistrationLock;
+@@ -853,8 +859,23 @@
+ }
+ 
+ // Readback after configuration: bit 0 group 1, bit 1 enabled, bit 2 edge, bits 8..15 priority; IROUTER separately.
++static bool spiHardwareIdle (uint32_t intid, bool enabled = false)
++{
++  const uint32_t word = (intid / 32) * 4, bit = 1U << (intid % 32);
++  // Distributor RWP must be clear on both sides. Never acknowledge,
++  // clear pending, or deactivate an interrupt here.
++  for (unsigned pass = 0; pass < 2; pass++) {
++    __asm__ volatile ("dsb sy" ::: "memory");
++    if (read32 (gDist, 0) & (1U << 31)) { return false; }
++    if (((read32 (gDist, 0x100 + word) & bit) != 0) != enabled ||
++        ((read32 (gDist, 0x200 + word) | read32 (gDist, 0x300 + word)) & bit)) { return false; }
++    __asm__ volatile ("dsb sy" ::: "memory");
++    if (read32 (gDist, 0) & (1U << 31)) { return false; }
++  }
++  return true;
++}
+ static IOReturn spiAttachUnlocked (uint32_t intid, bool edge, void (*handler) (void *), void *context,
+-                                   uint32_t *readback, uint64_t *router)
++                                   uint32_t *readback, uint64_t *router, bool parked = false, bool deferred = false)
+ {
+   if (gDist == 0 || armcpu_gic_ready == 0 || handler == nullptr) { return kIOReturnNotReady; }
+   const unsigned interrupts = ((read32 (gDist, 4) & 31) + 1) * 32;
+@@ -865,6 +886,8 @@
+   }
+   if (used >= ARMCPU_SPI_SLOTS) { return kIOReturnNoResources; }
+   const uint32_t word = (intid / 32) * 4, bit = 1U << (intid % 32);
++  if (parked && (!readback || !context || (intid >= kIpiSpiBase && intid < kIpiSpiBase + 8) ||
++                 !spiHardwareIdle (intid))) { return kIOReturnNotReady; }
+   write32 (gDist, 0x180 + word, bit); // ICENABLER while it is reconfigured
+   if (!waitClear (gDist, 0, 1U << 31)) { return kIOReturnTimeout; }
+   write32 (gDist, 0x80 + word, read32 (gDist, 0x80 + word) | bit); // IGROUPR: group 1 (RAZ/WI if secure owns it)
+@@ -872,11 +895,13 @@
+   const unsigned cfg = 0xc00 + (intid / 16) * 4, shift = (intid % 16) * 2 + 1;
+   write32 (gDist, cfg, (read32 (gDist, cfg) & ~(1U << shift)) | ((edge ? 1U : 0U) << shift));
+   *reinterpret_cast<volatile uint64_t *> (gDist + 0x6000 + 8 * intid) = gBootAffinity;
++  if (deferred) { __atomic_fetch_or (&gDeferredSlots, 1U << used, __ATOMIC_RELEASE); }
++  else if (parked) { __atomic_fetch_or (&gParkedSlots, 1U << used, __ATOMIC_RELEASE); }
+   gSpi[used] = {intid, handler, context, 0};
+   __atomic_store_n (&gSpiUsed, used + 1, __ATOMIC_RELEASE);
+   __atomic_fetch_or (&gSpiRoutes[intid], 1U << used, __ATOMIC_RELEASE);
+   __asm__ volatile ("dsb sy" ::: "memory");
+-  write32 (gDist, 0x100 + word, bit); // ISENABLER
++  if (!parked) { write32 (gDist, 0x100 + word, bit); } // ISENABLER
+   if (readback != nullptr) {
+     *readback = ((read32 (gDist, 0x80 + word) & bit) ? 1U : 0U) | ((read32 (gDist, 0x100 + word) & bit) ? 2U : 0U) |
+                 (((read32 (gDist, cfg) >> shift) & 1U) << 2) |
+@@ -894,6 +919,86 @@
+   IOLockLock (lock);
+   IOReturn result = spiAttachUnlocked (intid, edge, handler, context, readback, router);
+   IOLockUnlock (lock); return result;
++}
++
++// A failed post-registration verification still reserves the source.
++// Only permanent contexts are valid. No line is implicitly enabled.
++extern "C" IOReturn armcpu_spi_attach_masked (uint32_t intid, bool edge, void (*handler) (void *), void *context,
++                                              uint32_t *readback, uint64_t *router)
++{
++  if (!handler || !context || !readback) { return kIOReturnBadArgument; }
++  *readback = 0;
++  IOLock *lock = spiRegistrationLock ();
++  if (!lock) { return kIOReturnNoResources; }
++  IOLockLock (lock);
++  IOReturn result = spiAttachUnlocked (intid, edge, handler, context, readback, router, true);
++  if (result == kIOReturnSuccess && (*readback != (edge ? 0xa005u : 0xa001u) ||
++      !spiHardwareIdle (intid))) { result = kIOReturnNotReady; }
++  IOLockUnlock (lock);
++  return result;
++}
++
++// Worker-only observation. The caller separately proves peripheral idle
++// and closes the callback gate before dropping any memory mapping.
++extern "C" IOReturn armcpu_spi_check_masked (uint32_t intid, void (*handler) (void *), void *context)
++{
++  if (!gDist || !armcpu_gic_ready || !handler || !context || intid < 32 || intid >= 1020) {
++    return kIOReturnBadArgument;
++  }
++  const uint32_t route = __atomic_load_n (&gSpiRoutes[intid], __ATOMIC_ACQUIRE);
++  if (!route || (route & (route - 1)) || !(route & __atomic_load_n (&gParkedSlots, __ATOMIC_ACQUIRE))) {
++    return kIOReturnNotFound;
++  }
++  const ArmCpuSpi &slot = gSpi[__builtin_ctz (route)];
++  if (slot.id != intid || slot.handler != handler || slot.context != context) { return kIOReturnExclusiveAccess; }
++  return spiHardwareIdle (intid) ? kIOReturnSuccess : kIOReturnNotReady;
++}
++
++// Publish disabled, check disabled, or start a single edge-triggered
++// session on this boot. The registration and its context are permanent.
++// Operations 1 and 2 require the same sole owner. They neither allocate
++// nor wait. An IRQ on a different CPU may run immediately after enable.
++extern "C" IOReturn armcpu_spi_deferred (uint32_t intid, uint32_t op,
++    void (*handler)(void *), void *context, uint32_t *readback)
++{
++  if (!gDist || !armcpu_gic_ready || !handler || !context || intid < 32 ||
++      intid >= 1020 || op > 3 || (!op != (readback != nullptr))) {
++    return kIOReturnBadArgument;
++  }
++  if (!op) {
++    *readback = 0;
++    IOLock *lock = spiRegistrationLock ();
++    if (!lock) { return kIOReturnNoResources; }
++    IOLockLock (lock);
++    IOReturn result = spiAttachUnlocked (intid, true, handler, context, readback, nullptr, true, true);
++    if (result == kIOReturnSuccess && (*readback != 0xa005U || !spiHardwareIdle (intid))) {
++      result = kIOReturnNotReady;
++    }
++    IOLockUnlock (lock);
++    return result;
++  }
++  const uint32_t route = __atomic_load_n (&gSpiRoutes[intid], __ATOMIC_ACQUIRE);
++  if (!route || (route & (route - 1)) ||
++      !(route & __atomic_load_n (&gDeferredSlots, __ATOMIC_ACQUIRE)) ||
++      (route & __atomic_load_n (&gParkedSlots, __ATOMIC_ACQUIRE))) { return kIOReturnNotFound; }
++  const ArmCpuSpi &slot = gSpi[__builtin_ctz (route)];
++  if (slot.id != intid || slot.handler != handler || slot.context != context) {
++    return kIOReturnExclusiveAccess;
++  }
++  if (op == 3) {
++    if (!(__atomic_load_n (&gStartedSlots, __ATOMIC_ACQUIRE) & route) ||
++        !spiHardwareIdle (intid, true)) { return kIOReturnNotReady; }
++    return kIOReturnSuccess;
++  }
++  if (!spiHardwareIdle (intid)) { return kIOReturnNotReady; }
++  if (op == 1) { return kIOReturnSuccess; }
++  if (__atomic_fetch_or (&gStartedSlots, route, __ATOMIC_ACQ_REL) & route) {
++    return kIOReturnExclusiveAccess;
++  }
++  if (!spiHardwareIdle (intid)) { return kIOReturnNotReady; }
++  write32 (gDist, 0x100U + (intid / 32) * 4, 1U << (intid % 32));
++  __asm__ volatile ("dsb sy" ::: "memory");
++  return kIOReturnSuccess;
+ }
+ 
+ // Level summary sources acknowledge their own pin/peripheral status. Keep all
+@@ -908,6 +1013,10 @@
+   bool found = false; IOReturn result = kIOReturnSuccess;
+   for (uint32_t slot = 0; slot < used; ++slot) {
+     if (gSpi[slot].id != intid) { continue; }
++    if ((__atomic_load_n (&gParkedSlots, __ATOMIC_ACQUIRE) |
++         __atomic_load_n (&gDeferredSlots, __ATOMIC_ACQUIRE)) & (1U << slot)) {
++      IOLockUnlock (lock); return kIOReturnExclusiveAccess;
++    }
+     found = true;
+     if (gSpi[slot].handler == handler && gSpi[slot].context == context) { IOLockUnlock (lock); return kIOReturnSuccess; }
+   }
+@@ -926,7 +1035,12 @@
+ extern "C" IOReturn armcpu_spi_mask (uint32_t intid, bool masked)
+ {
+   if (!gDist || !armcpu_gic_ready || intid < 32 || intid >= 1020) { return kIOReturnNotReady; }
+-  if (!__atomic_load_n (&gSpiRoutes[intid], __ATOMIC_ACQUIRE)) { return kIOReturnNotFound; }
++  const uint32_t routes = __atomic_load_n (&gSpiRoutes[intid], __ATOMIC_ACQUIRE);
++  if (!routes) { return kIOReturnNotFound; }
++  if (!masked && (routes & (__atomic_load_n (&gParkedSlots, __ATOMIC_ACQUIRE) |
++                   __atomic_load_n (&gDeferredSlots, __ATOMIC_ACQUIRE)))) {
++    return kIOReturnExclusiveAccess;
++  }
+   write32 (gDist, (masked ? 0x180U : 0x100U) + (intid / 32) * 4, 1U << (intid % 32));
+   __asm__ volatile ("dsb sy" ::: "memory");
+   return kIOReturnSuccess;
+--- a/README.md
++++ b/README.md
+@@ -15,3 +15,26 @@
+ also compiles with the selected iPadOS 27 arm64e kernel command.
+ 
+ Build and interface details: [documentation](https://unixnu.com/reference/components). Component sources and dependencies: [catalog](https://unixnu.com/reference/components).
++
++## Isolated registration option
++
++The opt-in module adds armcpu_spi_attach_masked and armcpu_spi_check_masked.
++Use a permanent callback and context. The registered source remains exclusive
++and masked for this boot. The check probes distributor enable, pending,
++active and register-write-pending state. It does not clear status or replace
++a peripheral drain. After any ambiguous registration, retain the context.
++Existing attach, share and mask behavior is unchanged on all other lines.
++
++## Deferred edge source
++
++Only the separate armcpu_spi_deferred export can start a source that it
++registered in this boot. Op 0 installs a permanent edge callback and
++requires the initial readback. Op 1 verifies the disabled line. Op 2
++enables it at most once, after the caller arms a permanent receive gate.
++Op 3 checks a quiet, enabled source twice without changing its state.
++Ops 1, 2 and 3 require the original handler and context and a null
++readback. A failed enable consumes the start attempt if already reserved.
++The existing mask call can stop the source. A deferred line cannot be
++shared or re-enabled. The original parked API still never enables a line.
++Before releasing a mapping, close the gate, quiesce hardware, mask the line,
++wait for running callbacks to exit, and confirm the disabled line.

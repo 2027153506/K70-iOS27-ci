@@ -1,0 +1,128 @@
+--- a/RootCommands.h
++++ b/RootCommands.h
+@@ -91,9 +91,32 @@
+ // native_ufs_set_zero_copy(1) turns the fast path back on for experiments.
+ static bool gZeroCopy = false;
+ 
++
++// K70_UFS_READONLY_PROBE: hard choke-point allowlist enforcing ZERO medium writes.
++static inline bool k70RoCommandAllowed (const uint8_t *ucd, uint32_t direction)
++{
++  if (direction != 0U && direction != 2U) return false;
++  const uint8_t type = ucd[0];
++  if (type == 0x00) return direction == 0U;   // NOP OUT
++  if (type == 0x16) {
++    // QUERY REQUEST: Standard Read (0x01) of READ_ATTRIBUTE (0x03) or READ_FLAG (0x05) only.
++    return direction == 0U && ucd[5] == 0x01 && (ucd[12] == 0x03 || ucd[12] == 0x05);
++  }
++  if (type == 0x01) {
++    if (ucd[1] & 0x20) return false;          // Reject W (host->device write) bit unconditionally.
++    const uint8_t op = ucd[16];
++    if (op == 0x00 || op == 0x12 || op == 0x25 || op == 0x28 || op == 0xa0) return true;
++    // Allow START STOP UNIT (0x1b) ONLY for W-LUN 0xd0 ACTIVE power wake (cdb[4]==0x10), no data.
++    if (op == 0x1b && ucd[2] == 0xd0 && ucd[20] == 0x10 && direction == 0U) return true;
++    return false;
++  }
++  return false;
++}
++
+ static IOReturn hostIssue (const UfsSlot &slot, uint32_t direction, uint32_t dataBytes, uint32_t timeoutUs, uint64_t *deadline,
+                            uint32_t *ocs, const UfsPrd *prd = nullptr, unsigned prds = 0, const void *buffer = nullptr)
+ {
++  if (!k70RoCommandAllowed (slot.ucd, direction)) { *ocs = 15; return kIOReturnNotWritable; }
+   *ocs = 15;
+   if (prds > kMaxPrds || (prds && !buffer)) return kIOReturnBadArgument;
+   if (!timeoutUs || dataBytes > (prds ? kXferMax : kDataMax) || (dataBytes & 3) ||
+@@ -257,6 +280,7 @@
+                                uint32_t dataBytes, uint32_t timeoutUs, uint64_t *deadline, uint32_t *scsiStatus,
+                                const UfsPrd *prd = nullptr, unsigned prds = 0, const void *buffer = nullptr)
+ {
++  if (direction == 1U) { *scsiStatus = 0xffff; return kIOReturnNotWritable; }
+   *scsiStatus = 0xffff;
+   if (!cdb || !cdbLength || cdbLength > 16 || dataBytes > (prds ? kXferMax : kDataMax) || direction > 2 ||
+       (dataBytes & 3) || (dataBytes ? !direction : direction)) return kIOReturnBadArgument;
+@@ -507,6 +531,7 @@
+ 
+ static bool hostLogOpen (uint64_t first, uint64_t blocks)
+ {
++  return false; // K70_UFS_READONLY_PROBE: hard-disabled
+   if (gLogOpen || !blocks || first > 0xffffffffULL || blocks > 0xffffffffULL - first) return false;
+   if (gStoreOpen && first < gStoreFirst + gStoreBlocks && gStoreFirst < first + blocks) return false;
+   gLogFirst = first;
+@@ -523,6 +548,7 @@
+ 
+ static bool hostStoreOpen (uint64_t first, uint64_t blocks)
+ {
++  return false; // K70_UFS_READONLY_PROBE: hard-disabled
+   if (gStoreOpen || !blocks || first > 0xffffffffULL || blocks > 0xffffffffULL - first) return false;
+   if (gLogOpen && first < gLogFirst + gLogBlocks && gLogFirst < first + blocks) return false;
+   gStoreFirst = first;
+@@ -534,6 +560,7 @@
+ // WRITE(10) of `blocks` 4096-byte blocks from src to lba on LUN 0; the range must lie inside one open window.
+ static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false)
+ {
++  return kIOReturnNotWritable; // K70_UFS_READONLY_PROBE: hard-disabled
+   if (!gHost.ready || !src || !blocks || blocks > kXferMax / 4096 || lun != 0 || !hostInWindow (lba, blocks)) {
+     return kIOReturnBadArgument;
+   }
+@@ -566,6 +593,7 @@
+ // SYNCHRONIZE CACHE(10) for the whole LUN: every write that completed before this call is on the medium when it returns.
+ static IOReturn hostSyncCache (void)
+ {
++  return kIOReturnNotWritable; // K70_UFS_READONLY_PROBE: hard-disabled
+   if (!gHost.ready || (!gStoreOpen && !gLogOpen)) return kIOReturnNotReady;
+   bool pooled;
+   const UfsSlot slot = hostSlotTake (&pooled);
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -58,7 +58,7 @@
+ // this file is the same unnamed namespace, so one brace pair here defines the entity the
+ // header declares and both startRoot and findRootLayout see one variable.
+ namespace {
+-const char *gRootPartitionName = "userdata";
++const char *gRootPartitionName = "unixnu";
+ }
+ 
+ extern "C" {
+@@ -1231,7 +1231,7 @@
+   // The board's WiFi endpoint (wifi=2 or more) needs a pass-through stream of its own, set up here with the same code and at the same moment as the
+   // storage stream: the registers of the stream matching group are not safe to touch from another thread later (a read of the first one never returned).
+   uint32_t wifi = 0;
+-  if (PE_parse_boot_argn ("wifi", &wifi, sizeof (wifi)) && wifi >= 2) {
++  if (false && PE_parse_boot_argn ("wifi", &wifi, sizeof (wifi)) && wifi >= 2) { // K70_UFS_READONLY_PROBE
+     static OSSharedPtr<IOMemoryMap> extraMap;   // kept: the fault registers are read from it later
+     uint32_t extraReport[3] = { 0, 0, 0 };
+     smmuBypassStream (0x1401, extraMap, extraReport, 0x9c900000ULL, 8ULL << 20);
+@@ -1314,7 +1314,7 @@
+   uint32_t dpu = 0, scanout = 0;
+   PE_parse_boot_argn ("dpu", &dpu, sizeof (dpu));
+   PE_parse_boot_argn ("dpu-scanout", &scanout, sizeof (scanout));
+-  if (dpu >= 2 || scanout) {
++  if (false && (dpu >= 2 || scanout)) { // K70_UFS_READONLY_PROBE
+     const uintptr_t s = gHost.smmu;
+     const uint32_t idr0 = read32 (s, 0x20), idr1 = read32 (s, 0x24);
+     const unsigned groups = (idr0 & 255) > 128 ? 128 : (idr0 & 255), banks = idr1 & 255;
+@@ -1467,6 +1467,7 @@
+ 
+ static unsigned storeMode (void)
+ {
++  return 0; // K70_UFS_READONLY_PROBE
+   static int cached = -1;
+   if (cached < 0) {
+     uint32_t value = 0;
+@@ -1541,6 +1542,7 @@
+ 
+ static int storeWrite (uint64_t rel, uint32_t blocks, const void *src, bool fua)
+ {
++  (void)rel; (void)blocks; (void)src; (void)fua; return 0; // K70_UFS_READONLY_PROBE
+   if (storeMode () != 2 || !gStoreRegionBlocks || !src || !blocks || rel >= gStoreRegionBlocks ||
+       blocks > gStoreRegionBlocks - rel) return 0;
+   const uint64_t t0 = mach_absolute_time ();
+@@ -1689,6 +1691,7 @@
+ // unless the partition holds them clear of the flashed root image plus a 4 MiB guard. Off without the boot argument.
+ static unsigned logMode (void)
+ {
++  return 0; // K70_UFS_READONLY_PROBE
+   static int cached = -1;
+   if (cached < 0) {
+     uint32_t value = 0;

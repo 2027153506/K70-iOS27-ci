@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.unixnu.fuxi.logdump</string>
+<key>CFBundleExecutable</key><string>fuxi-logdump</string>
+<key>CFBundleName</key><string>K70 Motion Diagnostic</string>
+<key>NSMotionUsageDescription</key><string>本机短时核对加速度、角速度和磁场读数与物理传感器的对应关系。</string>
+</dict></plist>

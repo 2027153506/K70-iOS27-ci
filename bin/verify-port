@@ -1,0 +1,26 @@
+#!/bin/bash
+# Full host-only checks for an existing CN vermeer build and its recorded USB trial.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+if [ "$#" -gt 1 ]; then echo "usage: bin/verify-port [--all-blocks]" >&2; exit 2; fi
+if [ -n "${1:-}" ] && [ "$1" != "--all-blocks" ]; then echo "usage: bin/verify-port [--all-blocks]" >&2; exit 2; fi
+/usr/bin/shasum -a 256 -c --quiet reports/vermeer-trial-20261214.sha256
+echo 'PASS original USB evidence, menu and boot backups match the trial manifest'
+/usr/bin/shasum -a 256 -c --quiet reports/ksu-20261214.sha256
+echo 'PASS separate KernelSU session records, stock image and installed image'
+if [ "${1:-}" = "--all-blocks" ]; then bin/host python -u tools/verify_volumes.py OS SystemOS; fi
+bin/host python tools/verify_stock.py
+bin/host python tools/stock_inputs.py --offline
+bin/host python tools/vermeer_map.py
+bin/host python ports/vermeer-v57ap-input/check.py
+bin/host python tools/vermeer_input.py
+bin/host python tools/vermeer_board.py
+bin/host python tools/vermeer_spi.py
+bin/host python tools/boot_ui.py
+bin/host python src/UniXNU/drivers/DarwinBoot/Test/test-kernel-parser.py build/iphone-prelink/diagnostic/kernel.experimental.macho
+bin/host python tools/vermeer_payload.py --verify
+bin/host python tools/loader_test.py
+bin/host python tools/root_medium.py --verify
+bin/host python tools/verify_port.py
+bin/verify

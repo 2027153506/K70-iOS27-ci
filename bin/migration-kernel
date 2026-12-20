@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+remove=""
+for flag in -Wno-unnecessary-virtual-specifier -Wno-ms-bitfield-padding; do
+  if ! bin/host clang++ -fsyntax-only -x c++ -Werror "$flag" /dev/null 2>/dev/null; then
+    remove="$remove x$flag"
+  fi
+done
+if [ -n "$remove" ]; then export CCC_OVERRIDE_OPTIONS="#$remove"; fi
+exec bin/host python -u tools/migration_kernel.py "$@"

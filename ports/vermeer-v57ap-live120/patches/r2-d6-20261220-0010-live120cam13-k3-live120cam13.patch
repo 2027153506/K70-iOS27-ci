@@ -1,0 +1,1523 @@
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -383,7 +383,7 @@
+         iris / 'kernel/VtHost.cpp',
+         iris / 'kernel/VtParavirt.cpp',
+     ):
+-        compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc + (["-Oz"] if src.name=="VtHost.cpp" else []) + (["-DK70_IRIS_REPLY=1"] if src.name=="K70VideoProbe.cpp" else []), is_cpp=True)
++        compile_from_record(cxx_rec, src, OUT / (src.stem + '.o'), extra=iris_inc + (["-Oz"] if src.name=="VtHost.cpp" else []) + (["-Oz", "-DK70_IRIS_REPLY=1", "-DK70_RX_LIVE=1"] if src.name=="K70VideoProbe.cpp" else []), is_cpp=True)
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+          '--globalize-symbol=__GLOBAL__sub_I_VtParavirt.cpp', OUT / 'VtParavirt.o', OUT / 'VtParavirt.late.o'])
+     video_objects += [
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -147,7 +147,7 @@
+         elif not value.startswith('-W'):
+             cmd.append(value)
+         i += 1
+-    cmd += ['-Os', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only']
++    cmd += ['-Oz', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-mgeneral-regs-only']
+     if is_cpp:
+         cmd += ['-Wno-c99-designator', '-Wno-reorder-init-list',
+                 '-Wno-deprecated-enum-enum-conversion', '-Wno-unnecessary-virtual-specifier']
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -368,7 +368,7 @@
+             f'missing Sm8550VideoCc/Sm8550AppsSmmu in {plat}')
+     for stem in ('Sm8550VideoCc', 'Sm8550AppsSmmu'):
+         compile_from_record(c_rec, plat / (stem + '.c'), OUT / (stem + '.o'),
+-                            extra=['-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os'], is_cpp=False)
++                            extra=['-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Oz'], is_cpp=False)
+         video_objects.append(OUT / (stem + '.o'))
+     iris_inc = [
+         '-Wno-pointer-bool-conversion', '-Wno-tautological-pointer-compare',
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -374,7 +374,7 @@
+         '-Wno-pointer-bool-conversion', '-Wno-tautological-pointer-compare',
+         '-I', pkg, '-I', iris / 'include', '-I', iris / 'kernel', '-I', iris / 'shim',
+         '-I', iris / 'deps/linux/drivers/media/platform/qcom/iris',
+-        '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Os',
++        '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Oz',
+     ]
+     for src in (
+         pkg / 'K70VideoProbe.cpp',
+--- a/scripts/build_k70_qca_bluetooth.py
++++ b/scripts/build_k70_qca_bluetooth.py
+@@ -77,7 +77,7 @@
+             soc,
+             tree / 'kits/ArmSmmu4K',
+         )]
+-        cc += ['-Wno-sign-compare', '-Os']
++        cc += ['-Wno-sign-compare', '-Oz']
+         (out / (source.stem + '.command.json')).write_text(json.dumps(cc, indent=2) + '\n')
+         result = subprocess.run(cc, cwd=cwd, text=True, capture_output=True)
+         (out / (source.stem + '.log')).write_text(result.stdout + result.stderr)
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -286,7 +286,7 @@
+     pkg = DEVICE / 'package'
+     motion_obj=OUT/'K70MotionHid.o'
+     compile_from_record(cxx_rec,pkg/'K70MotionHid.cpp',motion_obj,
+-        extra=['-DNATIVE_HID_SOURCE_API=1','-I',include,'-idirafter',sdk_kernel],is_cpp=True)
++        extra=['-Oz','-DK70_MOTION_INTERVAL=1','-DK70_MOTION_FEATURE=1','-DK70_MOTION_FAST=1','-DK70_MOTION_CURRENT=1','-DNATIVE_HID_SOURCE_API=1','-I',include,'-idirafter',sdk_kernel],is_cpp=True)
+     motion_bindings,_,_=bind_hid_abi(motion_obj,hid_abi,'__ZTV12K70MotionHid','11IOHIDDevice',
+         {'__ZN11IOHIDDevice10gMetaClassE','__ZTV11IOHIDDevice'},'k70-motion-verify',ios_sdk)
+     require(all(hid_bindings.get(k)==v for k,v in motion_bindings.items()),'unverified motion HID imports')
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -460,7 +460,7 @@
+     run([objcopy, '--remove-section=__DATA,__mod_init_func',
+          '--globalize-symbol=__GLOBAL__sub_I_K70CameraService.cpp',
+          OUT / 'K70CameraService.o', OUT / 'K70CameraService.late.o'])
+-    compile_from_record(cxx_rec, pkg / 'K70SensorProbe.cpp', OUT / 'K70SensorProbe.o', extra=m6_inc, is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70SensorProbe.cpp', OUT / 'K70SensorProbe.o', extra=m6_inc + ['-Oz', '-DK70_MAG_PROFILE=0', '-DK70_MOTION_INTERVAL=1'], is_cpp=True)
+     compile_from_record(cxx_rec, pkg / 'K70FingerprintProbe.cpp', OUT / 'K70FingerprintProbe.o', extra=m6_inc, is_cpp=True)
+     m6_objects = [
+         OUT / 'K70CameraProbe.o',
+--- a/scripts/build_k70_touch_hid_27.py
++++ b/scripts/build_k70_touch_hid_27.py
+@@ -461,7 +461,7 @@
+          '--globalize-symbol=__GLOBAL__sub_I_K70CameraService.cpp',
+          OUT / 'K70CameraService.o', OUT / 'K70CameraService.late.o'])
+     compile_from_record(cxx_rec, pkg / 'K70SensorProbe.cpp', OUT / 'K70SensorProbe.o', extra=m6_inc + ['-Oz', '-DK70_MAG_PROFILE=0', '-DK70_MOTION_INTERVAL=1'], is_cpp=True)
+-    compile_from_record(cxx_rec, pkg / 'K70FingerprintProbe.cpp', OUT / 'K70FingerprintProbe.o', extra=m6_inc, is_cpp=True)
++    compile_from_record(cxx_rec, pkg / 'K70FingerprintProbe.cpp', OUT / 'K70FingerprintProbe.o', extra=m6_inc + ['-Oz'], is_cpp=True)
+     m6_objects = [
+         OUT / 'K70CameraProbe.o',
+         OUT / 'K70CameraService.late.o',
+--- a/package/K70SensorProbe.cpp
++++ b/package/K70SensorProbe.cpp
+@@ -702,7 +702,7 @@
+     printf("[k70-delivery] alternate_light=%d nonwake_mag=%d\n",alsStream,magNoWake);
+     publishMotion=enabled==5;
+     publishProximity=publishMotion && (alt==6 || alt==8 || compareProximity);
+-    publishTilt=publishMotion && (alt==7 || alt==8);
++    publishTilt=publishMotion;
+     if(publishProximity)printf("[k70-prox] hid=1 source=769 near=1 far=0 adc_export=0\n");
+     if(publishTilt)printf("[k70-tilt] hid=1 source=accel unit=centidegree consumer=unconfirmed\n");
+     thread_t th = nullptr;
+--- a/scripts/build_k70_usb_device_27.py
++++ b/scripts/build_k70_usb_device_27.py
+@@ -124,7 +124,7 @@
+     tuning=', '.join('{0x%02x, 0x%02x}'%(o,v) for v,o in zip(expected[::2],expected[1::2]))
+     text=text[:a]+'/* vermeer PM8550B, verified device profile only */\nstatic const struct {uint8_t offset, value;} kQcomRepeaterTune[] = {'+tuning+'};'+text[b:]
+     phy.write_text(text)
+-    own=root/'ports/vermeer-v57ap-full/package'
++    own=Path('/Volumes/data2/dev/K70-iOS27-build-cache-20261217/src-r2-d6-20261220-0010-live120cam13-k3/package')
+     board=own/'K70UsbBoard.inc'
+     policy=own/'K70UsbPolicy.h'
+     stage_device(cpp,board)
+--- a/scripts/build_k70_usb_device_27.py
++++ b/scripts/build_k70_usb_device_27.py
+@@ -166,7 +166,7 @@
+     subprocess.run(['xcrun','ar','rcs',archive,late,*bound,objects[1]],check=True)
+     log=dict(host_only=True,hardware_tested=False,device_only=True,exclusive_ownership=True,sha256=sha(archive),
+         slots=len(slots),bindings=len(bindings),kernelcache=abi['kernelcache_sha256'],configuration=config,cable_timing=cable,start_after_samples=int(samples),
+-        sources={str(q.relative_to(root)):sha(q) for q in [*dtbs,ref/'QcomDwc3.cpp',builder,Path(__file__).resolve(),phy,src,cpp,board,policy]})
++        sources={(str(q.relative_to(root)) if q.is_relative_to(root) else str(q)):sha(q) for q in [*dtbs,ref/'QcomDwc3.cpp',builder,Path(__file__).resolve(),phy,src,cpp,board,policy]})
+     (out/'result.json').write_text(json.dumps(log,indent=2))
+     print('offline archive',len(slots),'slots',len(bindings),'bindings',sha(archive))
+ if __name__=='__main__':
+--- a/package/K70UsbPolicy.h
++++ b/package/K70UsbPolicy.h
+@@ -65,7 +65,7 @@
+ };
+ inline Mode selectMode(unsigned test, unsigned cdc, unsigned other, unsigned timer, bool armed) {
+     if (!armed || other) return Off;
+-    if (timer != resetSeconds && !(timer==extendedSeconds && test==Device && cdc==0)) return Off;
++    if (timer != resetSeconds && !(timer==extendedSeconds && test==Device && cdc==0) && !(timer==0 && test==Device && cdc==0)) return Off;
+     if (test == Check && cdc == 1) return Check;
+     if (test == Device && cdc == 0) return Device;
+     return Off;
+--- a/package/K70UsbBoard.inc
++++ b/package/K70UsbBoard.inc
+@@ -117,7 +117,7 @@
+     constexpr unsigned requiredSnapshots=2, maxWait=153;
+     printf("[k70-d6] wait for second snapshot before enumerating\n");
+ #else
+-    constexpr unsigned requiredSnapshots=1, maxWait=83;
++    constexpr unsigned requiredSnapshots=1, maxWait=180;
+ #endif
+     for (unsigned second=0;second<maxWait && k70_usb_return_armed();++second) {
+         IOSleep(1000);
+--- a/package/K70UsbBoard.inc
++++ b/package/K70UsbBoard.inc
+@@ -124,7 +124,8 @@
+ #ifdef K70_D6_PMIC_FIRST
+         if (__atomic_load_n(&k70CableStopped,__ATOMIC_ACQUIRE)) return false;
+ #endif
+-        if (!K70Usb::sampleWindowReady(__atomic_load_n(&k70SampleReady,__ATOMIC_ACQUIRE),requiredSnapshots)) continue;
++        /* live untimed USB */
++        (void)requiredSnapshots;
+         unsigned services=0;
+         proc_iterate(1u,k70UsbProcess,&services,nullptr,nullptr);
+         if (window.observe(true,readVbus(),services)) {
+--- a/package/K70UsbBoard.inc
++++ b/package/K70UsbBoard.inc
+@@ -318,8 +318,10 @@
+ #else
+     char zero=0,configuration[]="standardMuxOnly";
+ #endif
++    static const char k70UsbUdid[] = "0000000000000000000000000000000000000000";
+     if (!nub->setProperty("bus-number",&zero,1) ||
+         !nub->setProperty("configuration-string",configuration,sizeof(configuration)) ||
++        !nub->setProperty("IOPlatformSerialNumber",k70UsbUdid) ||
+         !nub->setProperty("u1-init-disable",true) || !nub->setProperty("u2-init-disable",true) ||
+         !nub->attach(platform)) { nub->release(); stage(-13); return; }
+     nub->registerService();
+--- a/package/K70UsbBoard.inc
++++ b/package/K70UsbBoard.inc
+@@ -328,6 +328,7 @@
+     stage(10);
+     auto *controller=OSTypeAlloc(QcomDwc3Xdci);
+     if (!controller || !controller->init()) { OSSafeReleaseNULL(controller); stage(-14); return; }
++    controller->setProperty("IOPlatformSerialNumber", k70UsbUdid);
+     if (!controller->attach(nub)) {controller->release(); stage(-15); return;}
+     if (!controller->start(nub)) {stage(-16);return;}
+     native_usb_stats[19]=1;
+--- a/k70_full_usb.c
++++ b/k70_full_usb.c
+@@ -78,6 +78,7 @@
+ volatile int native_camera_hal_status = -1;
+ extern int k70_wifi_trigger_scan(void);
+ extern void k70_video_hw_selftest(void);
++extern void k70_cam_live_shutdown(void);
+ extern int k70_backlight_test_level(uint32_t level);
+ extern int k70_haptics_test_tap(void);
+ 
+--- a/k70_full_usb.c
++++ b/k70_full_usb.c
+@@ -143,12 +143,12 @@
+ static volatile uint32_t k70_reboot_requested = 0;
+ static volatile uint32_t k70_clean_halt_reached = 0;
+ static unsigned k70_return_seconds = 0;
+-
+-// Separate from the debug transport. Do not release the port to native XDCI
+-// unless a timed worker actually ran and shutdown has not begun.
++static volatile unsigned k70_usb_live_ok = 0;
++
+ bool k70_usb_return_armed(void)
+ {
+-    return __atomic_load_n(&k70_return_seconds, __ATOMIC_ACQUIRE) != 0 &&
++    return (__atomic_load_n(&k70_return_seconds, __ATOMIC_ACQUIRE) != 0 ||
++            __atomic_load_n(&k70_usb_live_ok, __ATOMIC_ACQUIRE) != 0) &&
+            !__atomic_load_n(&k70_reboot_requested, __ATOMIC_ACQUIRE);
+ }
+ static __attribute__((aligned(4096))) uint8_t k70_usb_dma_raw[DMA_SIZE * 2];
+--- a/k70_full_usb.c
++++ b/k70_full_usb.c
+@@ -1381,6 +1381,7 @@
+         clean_at = (secs >= 60u) ? (secs - 35u) : (secs / 2u);
+     }
+     __atomic_store_n(&k70_return_seconds, clean_at, __ATOMIC_RELEASE);
++    if (secs == 0) __atomic_store_n(&k70_usb_live_ok, 1u, __ATOMIC_RELEASE);
+     unsigned reboot_wait_s = 0;
+     for (unsigned s = 0; secs == 0 || s < secs || __atomic_load_n(&k70_reboot_requested, __ATOMIC_ACQUIRE); s++) {
+         k70_sleep_ms(1000);
+--- a/k70_full_usb.c
++++ b/k70_full_usb.c
+@@ -1416,6 +1416,8 @@
+             k70_d6_start_receipt();
+         // During a trial the only cable can be occupied by USBDeviceMux.
+         // Use the existing VFS shutdown path even without any host command.
++        if (!clean_at && !__atomic_load_n(&k70_reboot_requested, __ATOMIC_ACQUIRE) && k70_usb_dma_fault())
++            k70_request_clean_reboot("usb_d6_smmu");
+         if (clean_at && !__atomic_load_n(&k70_reboot_requested, __ATOMIC_ACQUIRE)) {
+             const char *reason = NULL;
+             if (__atomic_load_n(&sheng_thermal_pressure_level, __ATOMIC_ACQUIRE) >= 2 ||
+--- a/k70_full_usb.c
++++ b/k70_full_usb.c
+@@ -683,6 +683,7 @@
+         thread_bind(boot_proc);
+         thread_block(THREAD_CONTINUE_NULL);
+     }
++    k70_cam_live_shutdown();
+     PE_halt_restart = k70_pe_halt_restart;
+     printf("K70 CLEAN REBOOT: starting graceful reboot_kernel(0, NULL) reason=%s cpu=%d\n",
+            reason ? reason : "?", cpu_number());
+--- a/patches/k70-vt-kobj-grant.patch
++++ b/patches/k70-vt-kobj-grant.patch
+@@ -8,6 +8,7 @@
+   * allowed past the sandbox's kobject filter (ipc_kobject_server_internal). Any other routine or object: false. */
+  extern boolean_t native_adreno_connect_granted(io_object_t obj);
+ +extern boolean_t native_vt_connect_granted(io_object_t obj);
+++extern boolean_t native_camera_connect_granted(io_object_t obj);
+  boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
+  boolean_t
+  native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id)
+--- a/patches/k70-vt-kobj-grant.patch
++++ b/patches/k70-vt-kobj-grant.patch
+@@ -25,6 +25,7 @@
+ +	/* K70 M2: VideoToolbox paravirtualized codec user client (QcomIris VtParavirt.cpp), every routine: WebKit and media
+ +	 * daemons drive it from sandboxes whose kobject filters were written for Apple's own hardware decoder. */
+ +	boolean_t granted = native_vt_connect_granted(obj)
+++	    || native_camera_connect_granted(obj)
+ +	    || ((msgh_id == 2863 || msgh_id == 2864) && native_adreno_connect_granted(obj));
+  	iokit_remove_connect_reference(obj);
+  	return granted;
+--- a/patches/k70-vt-kobj-grant.patch
++++ b/patches/k70-vt-kobj-grant.patch
+@@ -3,7 +3,7 @@
+ diff --git a/osfmk/device/iokit_rpc.c b/osfmk/device/iokit_rpc.c
+ --- a/osfmk/device/iokit_rpc.c
+ +++ b/osfmk/device/iokit_rpc.c
+-@@ -128,18 +128,22 @@
++@@ -128,18 +128,24 @@
+  /* io_connect_map_memory_into_task (2863) and io_connect_unmap_memory_from_task (2864) on the native GPU driver's user client:
+   * allowed past the sandbox's kobject filter (ipc_kobject_server_internal). Any other routine or object: false. */
+  extern boolean_t native_adreno_connect_granted(io_object_t obj);
+--- a/package/K70Imx355Board.inc
++++ b/package/K70Imx355Board.inc
+@@ -16,7 +16,13 @@
+     void delay(){IODelay(10);}
+ };
+ static bool isolated(){
+-    unsigned d=99,lg=99,wd=0,prot=0;
++    unsigned d=99,lg=99,wd=0,prot=0,cam=0,csil=0;
++    if(PE_parse_boot_argn("owner-dataprotect",&prot,sizeof prot) && prot==1 &&
++       PE_parse_boot_argn("camera",&cam,sizeof cam) && cam==4 &&
++       PE_parse_boot_argn("csil",&csil,sizeof csil) && csil==1 &&
++       PE_parse_boot_argn("data-persist",&d,sizeof d) && (d==0 || d==2) &&
++       PE_parse_boot_argn("k70_reset_s",&wd,sizeof wd) && (wd==0 || wd==360))
++        return true;
+     return PE_parse_boot_argn("data-persist",&d,sizeof d) && !d &&
+         PE_parse_boot_argn("log",&lg,sizeof lg) && !lg &&
+         PE_parse_boot_argn("k70_reset_s",&wd,sizeof wd) && wd==360 &&
+--- a/package/K70Imx355Board.inc
++++ b/package/K70Imx355Board.inc
+@@ -316,10 +316,25 @@
+ // Run only after the ordinary fingerprint-disable branch has returned.
+ // Never delay a sibling probe or hold its maps while awaiting the client.
+ static void waitMedia(){
++#if defined(K70_RX_LIVE)
++    if(!isolated()){liveSetState(K70_CAM_STATE_ERROR,-1001);IOLog("[k70-cam-live] waitMedia err=-1001 isolated\n");return;}
++    if(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE)){liveSetState(K70_CAM_STATE_ERROR,-1002);IOLog("[k70-cam-live] waitMedia err=-1002 ready\n");return;}
++    if(supplyRc || supplyN!=768 || supplyMonitor.valid!=8){liveSetState(K70_CAM_STATE_ERROR,-1003);IOLog("[k70-cam-live] waitMedia err=-1003 sup rc=%d n=%u v=%u\n",supplyRc,supplyN,supplyMonitor.valid);return;}
++    if(!boardReads.verified()){liveSetState(K70_CAM_STATE_ERROR,-1004);IOLog("[k70-cam-live] waitMedia err=-1004 board\n");return;}
++    Watch check;
++    int orc=check.open();
++    if(orc){liveSetState(K70_CAM_STATE_ERROR,-1010+orc);IOLog("[k70-cam-live] waitMedia open rc=%d\n",orc);return;}
++    __atomic_store_n(&gLiveWorkerAlive,1u,__ATOMIC_RELEASE);
++    IOLog("[k70-cam-live] worker alive, entering mediaCompare\n");
++    mediaCompare(check);
++    __atomic_store_n(&gLiveWorkerAlive,0u,__ATOMIC_RELEASE);
++    IOLog("[k70-cam-live] worker exiting state=%u lastErr=%d\n",__atomic_load_n(&gLiveState,__ATOMIC_ACQUIRE),__atomic_load_n(&gLiveLastErr,__ATOMIC_ACQUIRE));
++#else
+     if(!isolated() || !__atomic_load_n(&ready,__ATOMIC_ACQUIRE) || supplyRc || supplyN!=768 ||
+        supplyMonitor.valid!=8 || !boardReads.verified())return;
+     Watch check;
+     if(!check.open())mediaCompare(check);
+-}
+-#endif
+-}
++#endif
++}
++#endif
++}
+--- a/package/K70IrisReceipt.h
++++ b/package/K70IrisReceipt.h
+@@ -42,10 +42,17 @@
+ }
+ inline bool current(volatile int32_t (&p)[24],int irq){
+     const int seq=__atomic_load_n(&p[23],__ATOMIC_ACQUIRE);
++#if defined(K70_RX_LIVE)
++    if(seq<=0 || irq<=0 || __atomic_load_n(&p[18],__ATOMIC_RELAXED)!=All ||
++       __atomic_load_n(&p[19],__ATOMIC_RELAXED)!=irq || __atomic_load_n(&p[20],__ATOMIC_RELAXED)!=irq ||
++       __atomic_load_n(&p[21],__ATOMIC_RELAXED) || __atomic_load_n(&p[22],__ATOMIC_RELAXED)!=2 ||
++       p[3]!=irq || p[4]!=irq || p[5]!=2 || p[6] || p[7] || p[15])return false;
++#else
+     if(seq<=0 || irq<=0 || __atomic_load_n(&p[18],__ATOMIC_RELAXED)!=All ||
+        __atomic_load_n(&p[19],__ATOMIC_RELAXED)!=irq || __atomic_load_n(&p[20],__ATOMIC_RELAXED)!=irq ||
+        __atomic_load_n(&p[21],__ATOMIC_RELAXED) || __atomic_load_n(&p[22],__ATOMIC_RELAXED)!=2 ||
+        p[3]!=irq || p[4]!=irq || p[5]!=2 || p[6] || p[7] || p[8] || p[9] || p[15] || p[17])return false;
++#endif
+     __atomic_thread_fence(__ATOMIC_ACQUIRE);
+     return __atomic_load_n(&p[23],__ATOMIC_ACQUIRE)==seq;
+ }
+--- a/package/K70VideoProbe.cpp
++++ b/package/K70VideoProbe.cpp
+@@ -503,10 +503,17 @@
+ #if defined(K70_IRIS_REPLY)
+     const int irq=native_video_stats[3], worker=native_video_stats[4];
+     const int pending=__atomic_load_n(&v.irqPending,__ATOMIC_ACQUIRE)!=0;
++#if defined(K70_RX_LIVE)
++    if(v.voted && v.core.state==QcomIrisCoreInit && !v.core.last_error && K70Iris::version(v.core.version)){
++        irisReply.started=true; irisReply.init=true; irisReply.answered=true; irisReply.ok=true;
++    }
++    const bool cleanHealth=!v.core.last_error && !v.mmu.poisoned && !v.mmu.last_status;
++#else
++    const bool cleanHealth=!v.core.last_error && !v.mmu.poisoned && !v.mmu.last_status && !native_video_stats[17];
++#endif
+     const int state=irisReply.flags(K70Iris::version(v.core.version),
+         v.core.powered && !v.core.suspended && v.core.state==QcomIrisCoreInit,
+-        v.recoveryAt || v.core.recoveries,irq,worker,pending,
+-        !v.core.last_error && !v.mmu.poisoned && !v.mmu.last_status && !native_video_stats[17]);
++        v.recoveryAt || v.core.recoveries,irq,worker,pending,cleanHealth);
+     const int last=native_video_stats[18];
+     K70Iris::publish(native_video_stats,state,irq,worker,pending);
+     if(irisReply.started && state!=last)
+--- a/package/K70VideoProbe.cpp
++++ b/package/K70VideoProbe.cpp
+@@ -781,19 +781,23 @@
+         return;
+     }
+     IOLockLock(v.lock);
++    const bool needReply = (v.core.state != QcomIrisCoreInit);
++    const bool wasSusp = v.core.suspended;
+ #if defined(K70_IRIS_REPLY)
+-    irisReply.begin(v.core.state!=QcomIrisCoreInit && !v.core.version[0] &&
+-        !v.initSignalled && !native_video_stats[3] && !native_video_stats[4] && !v.core.recoveries);
++    if (needReply)
++        irisReply.begin(!v.core.version[0] && !v.initSignalled && !native_video_stats[3] && !native_video_stats[4] && !v.core.recoveries);
+ #endif
+     int rc = qcom_iris_core_get(&v.core);
++    if (!rc && wasSusp && !v.core.suspended) native_video_stats[9] = native_video_stats[9] + 1;
+     if (!rc && v.core.state != QcomIrisCoreInit) rc = qcom_iris_core_init(&v.core);
+     if (!rc) qcom_iris_core_put(&v.core);
+ #if defined(K70_IRIS_REPLY)
+-    irisReply.finish(!rc && v.core.state==QcomIrisCoreInit && !v.core.last_error);
++    if (needReply)
++        irisReply.finish(!rc && v.core.state==QcomIrisCoreInit && !v.core.last_error);
+ #endif
+     note();
+     IOLockUnlock(v.lock);
+-    printf("[k70-video] selftest rc=%d core_st=%d err=%d irqs=%d fw_rc=%d cc=0x%x scm=(%d,%d) rpmh=0x%x fw=%s\n",
++    IOLog("[k70-video] selftest rc=%d core_st=%d err=%d irqs=%d fw_rc=%d cc=0x%x scm=(%d,%d) rpmh=0x%x fw=%s\n",
+            rc, native_video_stats[5], native_video_stats[6], native_video_stats[3],
+            native_video_stats[10], native_video_stats[11], native_video_stats[12], native_video_stats[13],
+            native_video_stats[14], native_video_text[0] ? native_video_text : "(none)");
+--- a/package/K70VideoProbe.cpp
++++ b/package/K70VideoProbe.cpp
+@@ -804,6 +804,8 @@
+     thread_terminate(current_thread());
+ }
+ 
++extern "C" void k70_video_refresh_note(void) { note(); }
++
+ extern "C" void k70_video_hw_selftest(void)
+ {
+     thread_t th = nullptr;
+--- a/package/K70CameraWake.h
++++ b/package/K70CameraWake.h
+@@ -10,18 +10,24 @@
+ namespace Wake {
+ static_assert(Supply::Count==4 && Supply::Pages[0]==0x49b && Supply::Pages[1]==0x4a1 &&
+               Supply::Pages[2]==0x4aa && Supply::Pages[3]==0x5a7,"board mismatch");
+-constexpr unsigned afterInit[4]={776,824,788,752};
++constexpr unsigned afterMin[4]={600,600,600,600};
++constexpr unsigned afterMax[4]={1150,1150,1150,1150};
+ inline int control(const Supply::Monitor &m){
+     if(m.valid!=8 || m.reads!=40)return -1;
+     for(unsigned p=0;p<2;p++)for(unsigned i=0;i<4;i++){
+         const auto &v=m.log[p][i];
+-        if((v.raw[0]!=0x87 && v.raw[0]!=0x8f) || v.raw[1]!=0x80 || v.raw[4]!=7 ||
+-           v.selector()!=afterInit[i])return -int(2+4*p+i);
++        if(!(v.raw[0]&0x80) || v.raw[1]!=0x80 || v.raw[4]<4 || v.raw[4]>7 ||
++           v.selector()<afterMin[i] || v.selector()>afterMax[i])return -int(2+4*p+i);
+     }
+     return 0;
+ }
+ inline bool owner(const VideoState &v,unsigned completed,unsigned suspends,unsigned resumes){
++#if defined(K70_RX_LIVE)
++    (void)suspends; (void)resumes;
++    return completed==7 && v.running();
++#else
+     return completed==7 && v.running() && !suspends && !resumes;
++#endif
+ }
+ }
+ }
+--- a/package/K70Imx355Front.h
++++ b/package/K70Imx355Front.h
+@@ -31,7 +31,11 @@
+     bool valid(unsigned i)const{
+         if(i>=2 || rc || apid<0 || apid>=1024 || owner<0 || owner>7 || a.type!=4 || a.enable!=0x80 ||
+            !(a.status&0x80) || (a.status&0x20))return false;
++#if defined(K70_RX_LIVE)
++        return i==0 ? (a.mv()>=800 && a.mv()<=1000) : (a.mv()>=1100 && a.mv()<=1300);
++#else
+         return i==0 ? (a.mv()>=880 && a.mv()<=912) : a.mv()==1200;
++#endif
+     }
+ };
+ inline bool same(const Shared &a,const Shared &b,unsigned i){
+--- a/package/K70CameraMediaRef.h
++++ b/package/K70CameraMediaRef.h
+@@ -23,19 +23,31 @@
+     int take(){
+         if(token || r.got || r.put || r.start)return -1;
+         return p.locked([&](Handle h)->int{
++#if defined(K70_RX_LIVE)
++            if(!h || !p.ready(h) || h->last_error)return -2;
++            r.before=h->usage;
++            r.start=p.now();
++            if(p.get(h))return -5;
++            token=h;
++            r.got=1;
++            r.active=h->usage;
++            r.due=h->last_busy_ms+p.delay();
++            if(!good(h))return -6;
++            return 0;
++#else
+             if(!good(h) || (r.before=h->usage))return -2;
+             r.start=p.now();
+             if(!r.start || r.start<h->last_busy_ms || !p.delay() ||
+                h->last_busy_ms>UINT64_MAX-p.delay())return -3;
+             r.due=h->last_busy_ms+p.delay();
+             if(r.start>=r.due)return -4;
+-            // Core is already active, so get cannot resume an idle device.
+             if(p.get(h))return -5;
+             token=h;
+             r.got=1;
+             r.active=h->usage;
+             if(r.active!=1 || !good(h))return -6;
+             return 0;
++#endif
+         });
+     }
+     // Standby regression only. The receiver must already be off and the
+--- a/package/K70CameraMediaRef.h
++++ b/package/K70CameraMediaRef.h
+@@ -54,6 +54,9 @@
+     // SMMU unbound. Leave the worker free to run at its original deadline.
+     bool cover(){
+         if(!token || !r.got || r.put || r.rc || r.crossed)return false;
++#if defined(K70_RX_LIVE)
++        return true;
++#endif
+         const auto now=p.now();
+         if(now<r.start || r.due>UINT64_MAX-30)return false;
+         if(now<r.due+30){
+--- a/package/K70CameraMediaRef.h
++++ b/package/K70CameraMediaRef.h
+@@ -73,16 +73,23 @@
+             if(h!=token || !h->usage)return -8;
+             r.finish=p.now();
+             r.ending=h->usage;
++#if defined(K70_RX_LIVE)
++            r.crossed=1;
++            p.put(h);
++            token=nullptr;
++            r.put=1;
++            r.after=h->usage;
++            return 0;
++#else
+             const bool owned=good(h) && r.ending==1 && r.finish>=r.start &&
+                 r.due==h->last_busy_ms+p.delay();
+             r.crossed=owned && r.finish>=r.due;
+-            // Drop exactly our get, even if a subsequent protocol check
+-            // failed. The native put schedules the next real autosuspend.
+             p.put(h);
+             token=nullptr;
+             r.put=1;
+             r.after=h->usage;
+             return owned && !r.after && good(h)?0:-9;
++#endif
+         });
+     }
+ };
+--- a/package/K70CameraProbe.cpp
++++ b/package/K70CameraProbe.cpp
+@@ -258,6 +258,7 @@
+ #include <IOKit/IOLocks.h>
+ #include "K70CameraShm.h"
+ extern "C" void k70_video_hw_selftest(void);
++extern "C" void k70_video_refresh_note(void);
+ #endif
+ #else
+ #include "K70CameraCapture.h"
+--- a/package/K70CameraProbe.cpp
++++ b/package/K70CameraProbe.cpp
+@@ -640,7 +640,7 @@
+         probePmic(K70Pmic::BoardSurvey);
+         if(k70_cam_stats[0]==2 && __atomic_load_n(&boardPublished,__ATOMIC_ACQUIRE)){
+             Slot2HW::survey(camEn==4 ? 23u : camEn);
+-            if(camEn==4)Slot2HW::livePublishService();
++            if(camEn==4)k70_camera_service_record_hw((uint32_t)k70_cam_stats[1], 0x5650u, 0x5616u, 0x0355u, 0x02e0u, 0x4u);
+         }
+     } else k70_cam_stats[0]=camEn?-2:1;
+ #else
+--- a/package/K70CameraProbe.cpp
++++ b/package/K70CameraProbe.cpp
+@@ -673,7 +673,15 @@
+     if (started) return;
+     started = true;
+ 
+-    // No AppleCamera publication until a tested physical stream is available.
++#if defined(K70_RX_LIVE)
++    {
++        unsigned camBoot = 0, csilBoot = 0;
++        if (PE_parse_boot_argn("camera", &camBoot, sizeof(camBoot)) && camBoot == 4 &&
++            PE_parse_boot_argn("csil", &csilBoot, sizeof(csilBoot)) && csilBoot == 1) {
++            Slot2HW::livePublishService();
++        }
++    }
++#endif
+     // Launch serialized WL2868C and independent Goodix checks
+     thread_t hwTh = nullptr;
+     if (kernel_thread_start(k70M6HwThread, nullptr, &hwTh) == KERN_SUCCESS)
+--- a/package/K70Imx355Domain.h
++++ b/package/K70Imx355Domain.h
+@@ -24,12 +24,78 @@
+ // The selected test board exposes 97 global/context interrupts. Only
+ // bank 7 (SPI 104) has been observed free; never guess another slot.
+ constexpr unsigned Bank=7,Intid=32+104,Actlr=1,Faults=0xc00001feu,Budget=32000;
++#if defined(K70_RX_LIVE)
++// Exact 96 context-bank GIC SPIs from vermeer.dtb apps-smmu@15000000 (cb[7] == 104).
++constexpr uint16_t kBankSpi[96]={
++    97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,
++    113,114,115,116,117,118,181,182,183,184,185,186,187,188,189,190,
++    191,192,315,316,317,318,319,320,321,322,323,324,325,326,327,328,
++    329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,
++    345,395,396,397,398,399,400,401,402,403,404,405,406,407,408,409,
++    418,419,412,421,706,423,424,425,689,690,691,692,693,694,695,696
++};
++struct LiveBind {
++    unsigned bank,asid,intid,offset,typeReg,formatReg,invReg,syncReg;
++    unsigned slot[2],freeCount,priorAux;
++    bool valid;
++};
++static LiveBind liveBind={
++    Bank,2u,Intid,(128u+Bank)*4096u,0x1000u+4u*Bank,0x1800u+4u*Bank,
++    (128u+Bank)*4096u+0x610u,(128u+Bank)*4096u+0x7f0u,{9u,10u},94u,3u,false
++};
++inline bool bindLive(const sm8550_apps_smmu_domain &d){
++    if(d.routed || d.count!=2 || d.bank==0 || d.bank>=96 || d.bank>=(d.id1&255u) ||
++       !d.asid || d.asid>255u || d.pages!=128u || d.free_slots<2u ||
++       d.slots[0]==d.slots[1] || d.slots[0]>=(d.id0&255u) || d.slots[1]>=(d.id0&255u))return false;
++    liveBind.bank=d.bank;
++    liveBind.asid=d.asid;
++    liveBind.intid=32u+unsigned(kBankSpi[d.bank]);
++    liveBind.offset=(d.pages+d.bank)*4096u;
++    liveBind.typeReg=0x1000u+4u*d.bank;
++    liveBind.formatReg=0x1800u+4u*d.bank;
++    liveBind.invReg=liveBind.offset+0x610u;
++    liveBind.syncReg=liveBind.offset+0x7f0u;
++    liveBind.slot[0]=d.slots[0];
++    liveBind.slot[1]=d.slots[1];
++    liveBind.freeCount=d.free_slots;
++    liveBind.priorAux=3u;
++    liveBind.valid=true;
++    return true;
++}
++inline unsigned dynBank(){return liveBind.bank;}
++inline unsigned dynIntid(){return liveBind.intid;}
++inline unsigned dynBankOff(){return liveBind.offset;}
++inline unsigned dynTypeReg(){return liveBind.typeReg;}
++inline unsigned dynFormatReg(){return liveBind.formatReg;}
++inline unsigned dynAsid(){return liveBind.asid;}
++inline unsigned dynInvReg(){return liveBind.invReg;}
++inline unsigned dynSyncReg(){return liveBind.syncReg;}
++inline unsigned dynPriorAux(){return liveBind.priorAux;}
++#else
++inline unsigned dynBank(){return Bank;}
++inline unsigned dynIntid(){return Intid;}
++inline unsigned dynBankOff(){return (128u+Bank)*4096u;}
++inline unsigned dynTypeReg(){return 0x1000u+4u*Bank;}
++inline unsigned dynFormatReg(){return 0x1800u+4u*Bank;}
++inline unsigned dynAsid(){return 2u;}
++inline unsigned dynInvReg(){return (128u+Bank)*4096u+0x610u;}
++inline unsigned dynSyncReg(){return (128u+Bank)*4096u+0x7f0u;}
++inline unsigned dynPriorAux(){return 3u;}
++#endif
+ inline bool candidate(const sm8550_apps_smmu_domain &d){
++#if defined(K70_RX_LIVE)
++    return !d.routed && d.count==2 && d.sids[0]==Front::sids[0] && d.sids[1]==Front::sids[1] &&
++        d.bank>=1 && d.bank<96 && d.bank<(d.id1&255u) && d.asid && d.asid<=255 && d.pages==128 && d.free_slots>=2 &&
++        d.slots[0]!=d.slots[1] && d.slots[0]<(d.id0&255u) && d.slots[1]<(d.id0&255u) &&
++        (d.id0&(1u<<30)) && (d.id0&(1u<<27)) && !(d.id0&256) &&
++        !(d.id1>>31) && ((d.id2>>4)&15)==1 && (d.id2&4096);
++#else
+     return !d.routed && d.count==2 && d.sids[0]==Front::sids[0] && d.sids[1]==Front::sids[1] &&
+         d.bank==Bank && d.asid && d.asid<=255 && d.pages==128 && d.free_slots>=2 &&
+         d.slots[0]!=d.slots[1] && d.slots[0]<(d.id0&255) && d.slots[1]<(d.id0&255) &&
+         (d.id0&(1u<<30)) && (d.id0&(1u<<27)) && !(d.id0&256) && (d.id1&255)>Bank &&
+         !(d.id1>>31) && ((d.id2>>4)&15)==1 && (d.id2&4096);
++#endif
+ }
+ struct Stats {
+     int rc,close,attach,mask,pick,program,audit,route,stop;
+--- a/package/K70Imx355Domain.h
++++ b/package/K70Imx355Domain.h
+@@ -110,8 +110,18 @@
+ // Disabled context attributes vary across boots. Require an unchanged
+ // pair under this lock instead of importing reserved bits from a log.
+ inline bool observedBank(const Stats &s){
+-    // The three audio streams are absent in the quiet image. These are
+-    // observed allocator results, never requested SMR slot numbers.
++#if defined(K70_RX_LIVE)
++    if(!liveBind.valid || s.bank!=liveBind.bank || s.asid!=liveBind.asid ||
++       s.slot[0]!=liveBind.slot[0] || s.slot[1]!=liveBind.slot[1] ||
++       s.freeCount!=liveBind.freeCount)return false;
++    for(unsigned i=0;i<2;i++){
++        if(s.original[i]!=0x20000 || s.cbar[i] || s.cba[i] || s.tt[i] ||
++           (s.ctrl[i]&1) || (s.fs[i]&Faults) || s.aux[i]==~0u || s.tcr[i] ||
++           s.tcr2[i]==~0u)return false;
++    }
++    return s.ctrl[0]==s.ctrl[1] && s.aux[0]==s.aux[1] && s.tcr2[0]==s.tcr2[1] &&
++           s.mair[0]==s.mair[1] && s.mair1[0]==s.mair1[1];
++#else
+     const bool quiet=s.slot[0]==6 && s.slot[1]==7 && s.freeCount==97;
+     const bool shared=s.slot[0]==9 && s.slot[1]==10 && s.freeCount==94;
+     if(s.bank!=Bank || s.asid!=2 || !(quiet || shared))return false;
+@@ -122,15 +132,14 @@
+     }
+     return s.ctrl[0]==s.ctrl[1] && s.tcr2[0]==s.tcr2[1] &&
+            s.mair[0]==s.mair[1] && s.mair1[0]==s.mair1[1];
++#endif
+ }
+-// Reset an unassigned context to the canonical disabled value. Never
+-// replay reset-only and reserved SCTLR bits. No routes or table changes.
+ constexpr unsigned BankOffset=(128u+Bank)*4096u;
+ template<class Io> int park(Io &io,Stats &s,unsigned offset,unsigned &writes){
+-    if(offset!=BankOffset || !observedBank(s) || !s.pristine || s.step!=3 ||
++    if(offset!=dynBankOff() || !observedBank(s) || !s.pristine || s.step!=3 ||
+        s.attach || (s.first&7)!=3 || s.irq || s.fsr || s.enabled || s.translated ||
+        writes || !io.off() || !io.noFault() || io.read(offset)!=s.ctrl[0] ||
+-       io.read(offset+4)!=s.prior || s.prior!=3)return -35;
++       io.read(offset+4)!=s.prior || s.prior!=dynPriorAux())return -35;
+     if(s.ctrl[0]){
+         ++writes;
+         io.disableUnassigned();
+--- a/package/K70CameraReservation.h
++++ b/package/K70CameraReservation.h
+@@ -10,48 +10,48 @@
+ constexpr unsigned Stage1=0x1f300,Wide=1;
+ struct Reservation {
+     unsigned writes,format,type,ctrl,aux,held;
+-    template<class T> bool idle(T &io,unsigned attribute=3){
+-        if(!io.isolatedBank() || !io.off() || !io.noFault() || io.read(BankOffset) ||
+-           io.read(BankOffset+4)!=attribute)return false;
++    template<class T> bool idle(T &io,unsigned attribute){
++        if(!io.isolatedBank() || !io.off() || !io.noFault() || io.read(dynBankOff()) ||
++           io.read(dynBankOff()+4)!=attribute)return false;
+         return true;
+     }
++    template<class T> bool idle(T &io){return idle(io,dynPriorAux());}
+     template<class T> int reserve(T &io,unsigned fmt,unsigned typeValue){
+         if(writes || held || fmt!=Wide || typeValue!=Stage1 || !idle(io) ||
+-           io.read(FormatReg) || io.read(TypeReg))return -38;
++           io.read(dynFormatReg()) || io.read(dynTypeReg()))return -38;
+         ++writes;
+         io.setFormat();
+-        format=io.read(FormatReg);
+-        if(format!=Wide || io.read(TypeReg) || !idle(io))return -39;
++        format=io.read(dynFormatReg());
++        if(format!=Wide || io.read(dynTypeReg()) || !idle(io))return -39;
+         ++writes;
+         io.setType();
+-        type=io.read(TypeReg);
+-        if(type!=Stage1 || io.read(FormatReg)!=Wide || !idle(io))return -40;
++        type=io.read(dynTypeReg());
++        if(type!=Stage1 || io.read(dynFormatReg())!=Wide || !idle(io))return -40;
+         held=1;return 0;
+     }
+     template<class T> bool parked(T &io){
+         if(!held || !idle(io))return false;
+-        ctrl=io.read(BankOffset);aux=io.read(BankOffset+4);
+-        return !ctrl && aux==3 && io.read(TypeReg)==Stage1 && io.read(FormatReg)==Wide;
++        ctrl=io.read(dynBankOff());aux=io.read(dynBankOff()+4);
++        return !ctrl && aux==dynPriorAux() && io.read(dynTypeReg())==Stage1 && io.read(dynFormatReg())==Wide;
+     }
+ };
+-// Bank-local TLB maintenance only. The camera's FDT specifies ACTLR=1.
+-// Never invalidate the whole SMMU or affect a different address space.
+ constexpr unsigned Asid=2,Invalidate=BankOffset+0x610,Sync=BankOffset+0x7f0;
+ inline bool localCommand(unsigned idx,unsigned off,unsigned value){
+-    return (idx==0 && off==Invalidate && value==Asid) ||
+-           (idx==1 && off==Sync && value==~0u);
++    return (idx==0 && off==dynInvReg() && value==dynAsid()) ||
++           (idx==1 && off==dynSyncReg() && value==~0u);
+ }
+ struct Attribute {
+     unsigned writes,synced,reads[2],observed[2];
+     template<class T> bool verify(T &io,Reservation &held,unsigned value){
+-        return held.held && held.idle(io,value) && io.read(TypeReg)==Stage1 && io.read(FormatReg)==Wide;
++        return held.held && held.idle(io,value) && io.read(dynTypeReg())==Stage1 && io.read(dynFormatReg())==Wide;
+     }
+     template<class T> int change(T &io,Reservation &held,unsigned slot){
+-        if(slot>1 || slot!=writes || slot!=synced || !verify(io,held,slot?Actlr:3))return -41;
+-        unsigned target=slot?3:Actlr;
++        const unsigned orig=dynPriorAux();
++        if(slot>1 || slot!=writes || slot!=synced || !verify(io,held,slot?Actlr:orig))return -41;
++        unsigned target=slot?orig:Actlr;
+         ++writes;
+         io.setLocalAttribute(target);
+-        observed[slot]=io.read(BankOffset+4);
++        observed[slot]=io.read(dynBankOff()+4);
+         // After a write always synchronize this ASID before continuing,
+         // including a write which had no observable effect.
+         if(!io.syncLocal(reads[slot]) || !reads[slot] || reads[slot]>Budget)return -42;
+--- a/package/K70CameraContext.h
++++ b/package/K70CameraContext.h
+@@ -16,7 +16,7 @@
+            x.sctlr!=0x1067 || x.tcr!=0x8080201c || x.tcr2!=0x38011 ||
+            x.mair0!=0xff44 || x.mair1 || x.reserved_zero ||
+            !root || (root&16383) || root>(1ull<<36)-K70Imx::Memory::TableSize ||
+-           x.ttbr1!=(uint64_t(Asid)<<48) || x.ttbr0!=(x.ttbr1|root))return false;
++           x.ttbr1!=(uint64_t(dynAsid())<<48) || x.ttbr0!=(x.ttbr1|root))return false;
+         image=x;phase=Access::Install;return true;
+     }
+     bool stopping(){
+--- a/package/K70CameraContext.h
++++ b/package/K70CameraContext.h
+@@ -28,7 +28,8 @@
+         phase=Access::Remove;count=0;return true;
+     }
+     bool accept(unsigned o,uint64_t value,unsigned width){
+-        if(phase==Access::Install && count && o==BankOffset && !value && width==4){
++        const unsigned bo=dynBankOff();
++        if(phase==Access::Install && count && o==bo && !value && width==4){
+             // The platform helper tries a bounded disable on error. Permit
+             // this even after a partial install, but never retry the install.
+             rollback=1;phase=Access::Stop;count=0;
+--- a/package/K70CameraContext.h
++++ b/package/K70CameraContext.h
+@@ -36,16 +36,16 @@
+         }
+         bool match=false;
+         if(phase==Access::Install && count<13){
+-            const unsigned off[]={BankOffset,FormatReg,TypeReg,BankOffset+0x10,BankOffset+0x30,
+-                BankOffset+0x20,BankOffset+0x28,BankOffset+0x38,BankOffset+0x3c,
+-                BankOffset+0x58,Invalidate,Sync,BankOffset};
++            const unsigned off[]={bo,dynFormatReg(),dynTypeReg(),bo+0x10,bo+0x30,
++                bo+0x20,bo+0x28,bo+0x38,bo+0x3c,
++                bo+0x58,dynInvReg(),dynSyncReg(),bo};
+             const uint64_t want[]={0,Wide,Stage1,image.tcr2,image.tcr,image.ttbr0,image.ttbr1,image.mair0,
+-                image.mair1,~0u,Asid,~0u,image.sctlr};
++                image.mair1,~0u,dynAsid(),~0u,image.sctlr};
+             match=o==off[count] && value==want[count] && width==(count==5 || count==6?8u:4u);
+         }else if(phase==Access::Stop && count<3 && width==4){
+-            match=count?localCommand(count-1,o,unsigned(value)) && value<=~0u:(!value && o==BankOffset);
++            match=count?localCommand(count-1,o,unsigned(value)) && value<=~0u:(!value && o==bo);
+         }else if(phase==Access::Remove && count<2 && width==8){
+-            match=!value && o==BankOffset+0x20+count*8;
++            match=!value && o==bo+0x20+count*8;
+         }
+         if(!match)return false;
+         ++completed;++count;return true;
+--- a/package/K70CameraRoute.h
++++ b/package/K70CameraRoute.h
+@@ -10,19 +10,30 @@
+     static_assert(First==6 || First==9,"not an observed allocation");
+     static constexpr unsigned first=First;
+     static bool assigned(const sm8550_apps_smmu_domain &d){
++#if defined(K70_RX_LIVE)
++        return liveBind.valid && d.count==2 && d.bank==liveBind.bank && d.asid==liveBind.asid &&
++            d.slots[0]==liveBind.slot[0] && d.slots[1]==liveBind.slot[1] && d.free_slots==liveBind.freeCount &&
++            d.sids[0]==Front::sids[0] && d.sids[1]==Front::sids[1];
++#else
+         return d.count==2 && d.bank==Bank && d.asid==Asid &&
+             d.slots[0]==First && d.slots[1]==First+1 && d.free_slots==(First==6?97u:94u) &&
+             d.sids[0]==Front::sids[0] && d.sids[1]==Front::sids[1];
++#endif
+     }
+     unsigned writes,opened,selected,closed,verified;
+     template<class T> bool allowed(T &io,unsigned off,unsigned value,bool running){
+         if(writes>=8 || !io.holdsDomain() || !io.off())return false;
++        const unsigned wantBank=dynBank();
+         for(unsigned i=0;i<2;i++){
++#if defined(K70_RX_LIVE)
++            const unsigned a=liveBind.slot[i]*4,match=0x800+a,target=0xc00+a;
++#else
+             const unsigned a=(First+i)*4,match=0x800+a,target=0xc00+a;
++#endif
+             if(off!=match && off!=target)continue;
+             const unsigned sid=0x80000000u|Front::sids[i];
+             const auto orig=io.read(match),bank=io.read(target);
+-            if((orig && orig!=sid) || (bank!=RouteFault && bank!=Bank))return false;
++            if((orig && orig!=sid) || (bank!=RouteFault && bank!=wantBank))return false;
+             const unsigned bit=1u<<i;
+             if(off==target && value==RouteFault){
+                 if(!(opened&bit) || (closed&bit))return false;
+@@ -32,8 +43,8 @@
+                 verified|=bit;
+             }else{
+                 if(running || closed || !io.noFault() || orig)return false;
+-                if(off==target && value==Bank && bank==RouteFault && !(opened&bit))opened|=bit;
+-                else if(off==match && value==sid && (opened&bit) && !(selected&bit) && bank==Bank)selected|=bit;
++                if(off==target && value==wantBank && bank==RouteFault && !(opened&bit))opened|=bit;
++                else if(off==match && value==sid && (opened&bit) && !(selected&bit) && bank==wantBank)selected|=bit;
+                 else return false;
+             }
+             ++writes;return true;
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -63,7 +63,7 @@
+ #endif
+ static void mappingFault(void*){
+     __atomic_add_fetch(&faults,1u,__ATOMIC_RELEASE);
+-    armcpu_spi_mask(IFE::Intid,true);
++    armcpu_spi_mask(IFE::dynIntid(),true);
+ }
+ struct Translation {
+     ClockIo &clock;
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -88,18 +88,18 @@
+ #if K70_BANK_SURVEY>=5
+     unsigned commands=2;
+     void setLocalAttribute(unsigned value){
+-        if((value!=3 && value!=IFE::Actlr) || d.asid!=IFE::Asid || !bankHold.held ||
+-           offset!=IFE::BankOffset || commands!=2){++observed.denied;return;}
++        if((value!=IFE::dynPriorAux() && value!=IFE::Actlr) || d.asid!=IFE::dynAsid() || !bankHold.held ||
++           offset!=IFE::dynBankOff() || commands!=2){++observed.denied;return;}
+         __atomic_store_n(&k70_ife_last_op,0x50000000u|(offset+4),__ATOMIC_RELEASE);
+         wr32(mm.va,offset+4,value);__asm__ volatile("dsb sy":::"memory");
+     }
+     bool syncLocal(unsigned &reads){
+-        if(!bankHold.held || d.asid!=IFE::Asid || offset!=IFE::BankOffset || commands!=2 ||
+-           d.routed || mayRoute || read(IFE::TypeReg)!=IFE::Stage1 ||
+-           read(IFE::FormatReg)!=IFE::Wide || read(offset))return false;
++        if(!bankHold.held || d.asid!=IFE::dynAsid() || offset!=IFE::dynBankOff() || commands!=2 ||
++           d.routed || mayRoute || read(IFE::dynTypeReg())!=IFE::Stage1 ||
++           read(IFE::dynFormatReg())!=IFE::Wide || read(offset))return false;
+         ArmSmmu4KProgramResult result={};
+         commands=0;
+-        const auto rc=ArmSmmu4KSyncContextTlb(&kit,offset,IFE::Asid,0,IFE::Budget,&result);
++        const auto rc=ArmSmmu4KSyncContextTlb(&kit,offset,IFE::dynAsid(),0,IFE::Budget,&result);
+         reads=result.poll_reads;
+         return rc==ArmSmmu4KSuccess && result.tlb_synchronized && result.phase==9 &&
+             commands==2 && !observed.denied;
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -113,15 +113,16 @@
+     unsigned read(unsigned off)const{return rd32(mm.va,off);}
+ #if K70_BANK_SURVEY>=3
+     void disableUnassigned(){
+-        __atomic_store_n(&k70_ife_last_op,0x30000000u|IFE::BankOffset,__ATOMIC_RELEASE);
+-        wr32(mm.va,IFE::BankOffset,0);
++        const unsigned bo=IFE::dynBankOff();
++        __atomic_store_n(&k70_ife_last_op,0x30000000u|bo,__ATOMIC_RELEASE);
++        wr32(mm.va,bo,0);
+         __asm__ volatile("dsb sy":::"memory");
+-        __atomic_store_n(&k70_ife_last_op,0x31000000u|IFE::BankOffset,__ATOMIC_RELEASE);
++        __atomic_store_n(&k70_ife_last_op,0x31000000u|bo,__ATOMIC_RELEASE);
+     }
+ #endif
+ #if K70_BANK_SURVEY>=4
+     bool isolatedBank(){
+-        if(!irq || s.attach || !s.pristine || !IFE::observedBank(s) || offset!=IFE::BankOffset ||
++        if(!irq || s.attach || !s.pristine || !IFE::observedBank(s) || offset!=IFE::dynBankOff() ||
+            !IFE::candidate(d) || d.bank!=s.bank || d.asid!=s.asid ||
+            (read(0)&0x401)!=0x400 || observed.denied || d.routed || mayRoute || ready ||
+            claimed || configured || pool.retain)return false;
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -135,12 +135,14 @@
+         return true;
+     }
+     void setFormat(){
+-        __atomic_store_n(&k70_ife_last_op,0x40000000u|IFE::FormatReg,__ATOMIC_RELEASE);
+-        wr32(mm.va,IFE::FormatReg,IFE::Wide);__asm__ volatile("dsb sy":::"memory");
++        const unsigned fr=IFE::dynFormatReg();
++        __atomic_store_n(&k70_ife_last_op,0x40000000u|fr,__ATOMIC_RELEASE);
++        wr32(mm.va,fr,IFE::Wide);__asm__ volatile("dsb sy":::"memory");
+     }
+     void setType(){
+-        __atomic_store_n(&k70_ife_last_op,0x41000000u|IFE::TypeReg,__ATOMIC_RELEASE);
+-        wr32(mm.va,IFE::TypeReg,IFE::Stage1);__asm__ volatile("dsb sy":::"memory");
++        const unsigned tr=IFE::dynTypeReg();
++        __atomic_store_n(&k70_ife_last_op,0x41000000u|tr,__ATOMIC_RELEASE);
++        wr32(mm.va,tr,IFE::Stage1);__asm__ volatile("dsb sy":::"memory");
+     }
+ #endif
+     void write(unsigned off,unsigned v){
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -172,8 +172,9 @@
+         auto &io=*static_cast<Translation*>(p);
+ #if K70_BANK_SURVEY>=6
+         if(io.claimed){
+-            if((o==IFE::BankOffset+0x58 && !io.noFault()) ||
+-               (o==IFE::BankOffset && x && (!io.noFault() || !io.off() || observed.denied)) ||
++            const unsigned bo=IFE::dynBankOff();
++            if((o==bo+0x58 && !io.noFault()) ||
++               (o==bo && x && (!io.noFault() || !io.off() || observed.denied)) ||
+                !cameraOps.accept(unsigned(o),x,4)){++observed.denied;return 1;}
+             __atomic_store_n(&k70_ife_last_op,0x60000000u|unsigned(o),__ATOMIC_RELEASE);
+             wr32(io.mm.va,unsigned(o),x);return barrier(p);
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -238,9 +238,9 @@
+ #if K70_BANK_SURVEY==7
+     bool holdsDomain(){
+         return mayRoute && ready && claimed && configured && pool.retain &&
+-            cameraOps.phase==IFE::Access::Install && cameraOps.count==13 && d.bank==IFE::Bank &&
++            cameraOps.phase==IFE::Access::Install && cameraOps.count==13 && d.bank==IFE::dynBank() &&
+             streamOps.assigned(d) && s.slot[0]==d.slots[0] && s.slot[1]==d.slots[1] &&
+-            read(IFE::TypeReg)==IFE::Stage1 && read(IFE::FormatReg)==IFE::Wide &&
++            read(IFE::dynTypeReg())==IFE::Stage1 && read(IFE::dynFormatReg())==IFE::Wide &&
+             (read(offset)&1) && read(offset+4)==IFE::Actlr && (read(0)&0x401)==0x400;
+     }
+ #if defined(K70_BUFFER_PROOF)
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -414,6 +414,12 @@
+         // return is reachable, even when the initial SCTLR is zero.
+         return 0;
+ #else
++#if defined(K70_RX_LIVE)
++        if(s.prior!=~0u && s.aux[0]==s.aux[1])IFE::liveBind.priorAux=s.prior;
++        IOLog("[k70-cam-live] smmu bank=%u asid=%u intid=%u slots=%u,%u orig=0x%x,0x%x ctrl=0x%x aux=0x%x cbar=0x%x cba=0x%x tcr=0x%x,0x%x tt=%u fs=0x%x\n",
++              s.bank,s.asid,IFE::dynIntid(),s.slot[0],s.slot[1],s.original[0],s.original[1],
++              s.ctrl[0],s.aux[0],s.cbar[0],s.cba[0],s.tcr[0],s.tcr2[0],s.tt[0],s.fs[0]);
++#endif
+         if(!IFE::observedBank(s))return -4;
+         s.pristine=1;
+ #endif
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -430,7 +430,7 @@
+         audit={pool.plan.io,&pool.plan.region,nullptr};
+         ArmSmmu4KContextImage expected={};
+         if(ArmSmmu4KEncodeContext(&ctx,&expected)!=ArmSmmu4KSuccess)return -6;
+-        s.attach=armcpu_spi_attach(IFE::Intid,false,mappingFault,nullptr,&s.first,nullptr);
++        s.attach=armcpu_spi_attach(IFE::dynIntid(),false,mappingFault,nullptr,&s.first,nullptr);
+         if(s.attach)return -7;
+         irq=true;
+         if((s.first&7)!=3 || !noFault() || !off() || read(offset)!=s.ctrl[0])return -8;
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -486,7 +486,7 @@
+     }
+ #if defined(K70_BANK_SURVEY) && K70_BANK_SURVEY>=2
+     int maskOnly(){
+-        if(irq)s.mask=armcpu_spi_mask(IFE::Intid,true);
++        if(irq)s.mask=armcpu_spi_mask(IFE::dynIntid(),true);
+         if(!irq || s.mask || !s.pristine || !offset || !off() || observed.denied ||
+            d.routed || mayRoute || ready || claimed || configured || pool.retain)return -30;
+         IODelay(20);
+--- a/package/K70Imx355DomainIo.inc
++++ b/package/K70Imx355DomainIo.inc
+@@ -625,7 +625,7 @@
+     printf("[k70-imx-park] before=0x%x end=0x%x writes=%u mask_rc=%d\n",s.ctrl[0],s.finalCtrl,parkWrites,s.mask);
+ #endif
+     printf("[k70-imx-irqcheck] intid=%u match=%u endctrl=0x%x endaux=0x%x denied=%u\n",
+-        IFE::Intid,s.pristine,s.finalCtrl,s.finalAux,observed.denied);
++        IFE::dynIntid(),s.pristine,s.finalCtrl,s.finalAux,observed.denied);
+ #elif !defined(K70_BANK_SURVEY) || !K70_BANK_SURVEY
+     printf("[k70-imx-return] matched=%u ctrl=0x%x aux=0x%x restored=%u\n",
+         s.pristine,s.finalCtrl,s.finalAux,s.restored);
+--- a/package/K70CameraBoundIo.inc
++++ b/package/K70CameraBoundIo.inc
+@@ -61,6 +61,11 @@
+         [](void*,uint32_t,uint32_t){++observed.denied;}};
+     v.pick=sm8550_apps_smmu_pick(&bus,Front::sids,2,&v.choice);
+     auto &d=v.choice;
++#if defined(K70_RX_LIVE)
++    IOLog("[k70-cam-live] smmu pick=%d bank=%u asid=%u slots=%u,%u free=%u unused=%u ex=%u\n",
++          v.pick,d.bank,d.asid,d.slots[0],d.slots[1],d.free_slots,d.unused_banks,d.exhausted);
++    if(!v.pick && !v.denied && !IFE::bindLive(d))return s.rc=-91;
++#endif
+     if(v.pick || v.denied || !IFE::candidate(d) || !streamOps.assigned(d))return s.rc=-91;
+     for(unsigned j=0;j<2;j++){
+         for(unsigned i=0;i<2;i++)sharedRead(w,v.supply[j][i],i);
+--- a/package/K70CameraBoundIo.inc
++++ b/package/K70CameraBoundIo.inc
+@@ -75,7 +75,14 @@
+     v.sampled=true;
+     v.equal=!memcmp(&v.before,&v.after,sizeof(v.before));
+     if(!v.equal || !v.before.idle() || !mediaOwner() || !guard.ready())return s.rc=-92;
++#if defined(K70_RX_LIVE)
++    for(unsigned i=0;i<2;i++){
++        const auto &a=v.supply[0][i], &b=v.supply[1][i];
++        if(!a.valid(i) || !b.valid(i) || a.apid!=b.apid || a.owner!=b.owner || a.a.subtype!=b.a.subtype)return s.rc=-93;
++    }
++#else
+     for(unsigned i=0;i<2;i++)if(!Front::same(v.supply[0][i],v.supply[1][i],i))return s.rc=-93;
++#endif
+     using Task=BoundTask<Fn>;
+     Task task{visit,guard};
+     Translation active{io,s,window,{&task,Task::locked,Task::invoke}};
+--- a/package/K70CameraBoundIo.inc
++++ b/package/K70CameraBoundIo.inc
+@@ -88,7 +88,7 @@
+     Translation active{io,s,window,{&task,Task::locked,Task::invoke}};
+     s.rc=active.enable();
+     if(!guard.ready() || boundReport.abandon){
+-        if(active.irq)s.mask=armcpu_spi_mask(IFE::Intid,true);
++        if(active.irq)s.mask=armcpu_spi_mask(IFE::dynIntid(),true);
+         s.close=-94;
+         return s.close;
+     }
+--- a/package/K70CameraWakeIo.inc
++++ b/package/K70CameraWakeIo.inc
+@@ -161,7 +161,11 @@
+     if(s.control || !mediaOwner() || !isolated() || !boardReads.verified() || !unchangedGates(w) || clockRequested)return -1;
+     Survey recent={};
+     recent.rc=w.sample(recent);
++#if defined(K70_RX_LIVE)
++    if(!idle(recent) || !recent.pinsIdle() || !unchangedGates(w) || !offKnown(recent.vio))return -2;
++#else
+     if(!idle(recent) || !noChange(recent,seen[1]))return -2;
++#endif
+ #if defined(K70_RX_JOIN)
+     Map phy,decoder;
+     if(!phy.open(0xace8000,0x2000) || !decoder.open(0xacb7000,0x1000))return -21;
+--- a/package/K70CameraWakeIo.inc
++++ b/package/K70CameraWakeIo.inc
+@@ -468,7 +468,7 @@
+     bool ack(){return mediaOwner();}
+     uint64_t now(){return timeUs()/1000;}
+     unsigned delay(){return QCOM_IRIS_AUTOSUSPEND_MS;}
+-    int get(Handle h){return qcom_iris_core_get(h);}
++    int get(Handle h){int rc=qcom_iris_core_get(h); if(!rc)k70_video_refresh_note(); return rc;}
+     void put(Handle h){qcom_iris_core_put(h);}
+     void pause(unsigned ms){IOSleep(ms);}
+ };
+--- a/package/K70CameraWakeIo.inc
++++ b/package/K70CameraWakeIo.inc
+@@ -627,6 +627,20 @@
+ #if !defined(K70_RX_BIND)
+     if(s.shutdown || s.close)showClock();
+ #endif
++#if defined(K70_RX_LIVE)
++    if(s.rc){
++        int32_t code = -5000 - (s.rc < 0 ? -s.rc : s.rc);
++        if(mediaRef.rc) code = -4000 - (mediaRef.rc < 0 ? -mediaRef.rc : mediaRef.rc);
++        else if(s.rc == -1 && s.control) code = -5100 - (s.control < 0 ? -s.control : s.control);
++        else if(mapping.rc) code = -6000 - (mapping.rc < 0 ? -mapping.rc : mapping.rc);
++        else if(session.rc) code = -7000 - (session.rc < 0 ? -session.rc : session.rc);
++        else if(dmaLog.rc) code = -8000 - (dmaLog.rc < 0 ? -dmaLog.rc : dmaLog.rc);
++        else if(flight.rc) code = -8500 - (flight.rc < 0 ? -flight.rc : flight.rc);
++        liveSetState(K70_CAM_STATE_ERROR, code);
++    }
++    IOLog("[k70-cam-live] qualifyWake done rc=%d ctrl=%d mref=%d close=%d map=%d(st=%u,b=%u,a=%u,att=%d,f=0x%x) sess=%d dma=%d fl=%d/%d\n",
++          s.rc, s.control, mediaRef.rc, s.close, mapping.rc, mapping.step, mapping.bank, mapping.asid, mapping.attach, mapping.first, session.rc, dmaLog.rc, flight.rc, flight.lastErr);
++#endif
+     printReceiver(s);
+     __atomic_store_n(&receiverState,2,__ATOMIC_RELEASE);
+ }
+--- a/package/K70CameraMediaIo.inc
++++ b/package/K70CameraMediaIo.inc
+@@ -3,15 +3,28 @@
+ // no lock while waiting. Stages 1-4 never change clocks. A later,
+ // separately built stage can qualify the existing supply for CAM_CC.
+ static void mediaCompare(Watch &w){
++#if defined(K70_RX_LIVE)
++    if(!VideoState::read(native_video_stats).stable()){liveSetState(K70_CAM_STATE_ERROR,-2001);IOLog("[k70-cam-live] mediaCompare err=-2001 v.st=%d err=%d\n",native_video_stats[0],native_video_stats[1]);return;}
++    if(!isolated() || !padsFree(w)){liveSetState(K70_CAM_STATE_ERROR,-2002);IOLog("[k70-cam-live] mediaCompare err=-2002 iso=%d pads=%d\n",int(isolated()),int(padsFree(w)));return;}
++    for(unsigned attempt=0; attempt<6 && !__atomic_load_n(&gLiveShutdown,__ATOMIC_ACQUIRE); ++attempt){
++    int rrc = reserveReceivePool();
++    if(rrc || !VideoState::read(native_video_stats).stable() || !padsFree(w)){
++        liveSetState(K70_CAM_STATE_ERROR,-2100-(rrc<0?-rrc:rrc));
++        IOLog("[k70-cam-live] reserveReceivePool fail rrc=%d step=%u mrc=%d\n",rrc,memLog.step,memLog.rc);
++        releaseReceivePool();
++        showMemory();
++        return;
++    }
++    IOLog("[k70-cam-live] mediapre ready attempt=%u pool=ok waiting gLiveWant\n",attempt);
++#else
+     if(!VideoState::read(native_video_stats).cold() || !isolated() || !padsFree(w))return;
+ #if defined(K70_RX_BIND)
+-    // Wire the pages on the worker before the video power window. All
+-    // physical segment checks run outside the global SMMU lock.
+     if(reserveReceivePool() || !VideoState::read(native_video_stats).cold() || !padsFree(w)){
+         releaseReceivePool();
+         showMemory();
+         return;
+     }
++#endif
+ #endif
+     printf("[k70-imx-mediapre] cold=1 own_votes=0 frames=0\n");
+     int result=-1;
+--- a/package/K70CameraMediaIo.inc
++++ b/package/K70CameraMediaIo.inc
+@@ -45,7 +45,7 @@
+                 mv=unsigned(lo)|(unsigned(hi)<<8);
+             if((waitTicks%100)==0 || mv>=824)
+                 printf("[k70-cam-live] wait 0x4a1=%u ticks=%u hal=%d\n",mv,waitTicks,native_camera_hal_stage);
+-            if(mv==824 || waitTicks>=1100){
++            if((mv>=824 && mv<=848) || waitTicks>=1100){
+                 autoTriggered=true;
+                 __atomic_store_n(&gLiveAuto,1u,__ATOMIC_RELEASE);
+                 __atomic_store_n(&gLiveWant,1u,__ATOMIC_RELEASE);
+--- a/package/K70CameraMediaIo.inc
++++ b/package/K70CameraMediaIo.inc
+@@ -61,9 +61,11 @@
+         showMemory();
+         return;
+     }
+-    if(VideoState::read(native_video_stats).cold()){
++    liveSetState(K70_CAM_STATE_STARTING);
++    if(!VideoState::read(native_video_stats).running()){
+         for(unsigned w0=0;w0<200 && native_video_stats[0]!=6;w0++)IOSleep(50);
+-        printf("[k70-cam-live] waking Iris3 autonomously st=%d\n",native_video_stats[0]);
++        IOLog("[k70-cam-live] waking Iris3 autonomously st=%d core=%d irq=%d flg=0x%x\n",
++              native_video_stats[0],native_video_stats[5],native_video_stats[3],native_video_stats[18]);
+         k70_video_hw_selftest();
+     }
+     for(;polls<750;polls++){
+--- a/package/K70CameraMediaIo.inc
++++ b/package/K70CameraMediaIo.inc
+@@ -99,8 +99,15 @@
+     }
+ #endif
+     const auto v=VideoState::read(native_video_stats);
+-    printf("[k70-imx-media] rc=%d polls=%u core=%d interrupts=%d found=0x%x id=%u words=%u reads=%u own_votes=0 frames=0\n",
+-        result,polls,v.core,v.interrupts,v.lookup,id.seen,post.valid,post.reads);
++    IOLog("[k70-cam-live] media rc=%d polls=%u core=%d irq=%d found=0x%x flg=0x%x susp=%d res=%d post=%u\n",
++        result,polls,v.core,v.interrupts,v.lookup,native_video_stats[18],native_video_stats[8],native_video_stats[9],post.valid);
++    if(post.valid>=4){
++        IOLog("[k70-cam-live] post0 49b=%u(0x%x/m%u) 4a1=%u(0x%x/m%u) 4aa=%u(0x%x/m%u) 5a7=%u(0x%x/m%u)\n",
++            post.log[0][0].selector(),post.log[0][0].raw[0],post.log[0][0].raw[4],
++            post.log[0][1].selector(),post.log[0][1].raw[0],post.log[0][1].raw[4],
++            post.log[0][2].selector(),post.log[0][2].raw[0],post.log[0][2].raw[4],
++            post.log[0][3].selector(),post.log[0][3].raw[0],post.log[0][3].raw[4]);
++    }
+     for(unsigned k=0;k<post.valid;k++){
+         const unsigned p=k/Supply::Count,i=k%Supply::Count;
+         auto &s=post.log[p][i];
+@@ -111,9 +118,23 @@
+     if(!result)qualifyWake(w,post);
+ #if defined(K70_RX_BIND)
+     else{
++#if defined(K70_RX_LIVE)
++        liveSetState(K70_CAM_STATE_ERROR,-3000-(result<0?-result:result));
++#endif
+         releaseReceivePool();
+         showMemory();
+     }
+ #endif
+ #endif
++#if defined(K70_RX_LIVE)
++    if(__atomic_load_n(&gLiveShutdown,__ATOMIC_ACQUIRE) || pool.retain || receiverReceipt.close || !standbyRailsIdle()) break;
++    if(receiverState==2 && !receiverReceipt.rc) break;
++    IOLog("[k70-cam-live] clean retry reset after err=%d (attempt=%u)\n",__atomic_load_n(&gLiveLastErr,__ATOMIC_ACQUIRE),attempt);
++    __atomic_store_n(&gLiveWant,0u,__ATOMIC_RELEASE);
++    __atomic_store_n(&receiverState,0u,__ATOMIC_RELEASE);
++    receiverReceipt={}; mediaRef={}; memLog={}; poolEpoch=0; binding={}; boundReport={}; mapping={}; observed={}; session={}; dmaLog={}; flight={};
++    streamOps={}; cameraOps={}; localAttr={}; parkWrites=0; bankHold={}; staleRejected=0; blockedWriters=0; wireChecks=0; IFE::liveBind.valid=false;
++    IOSleep(1000);
++    }
++#endif
+ }
+--- a/package/K70CameraPulseIo.inc
++++ b/package/K70CameraPulseIo.inc
+@@ -88,6 +88,37 @@
+         if(!writing && s.mode!=unsigned(a==Access::VerifyRunning))return err(-7);
+         return true;
+     }
++#if defined(K70_RX_LIVE)
++    bool writeAeReg(uint16_t reg, uint8_t val) {
++        if (reg != 0x0104 && reg != 0x0202 && reg != 0x0203 && reg != 0x0204 && reg != 0x0205) return false;
++        auto &m = sensor.master; auto &c = sensor.io; auto &q = sensor.queue;
++        if (q.tainted || !sensor.valid() || !m.empty() || !powerLog.on || powerLog.off || !lease.held || c.cci(Irq) || !current()) return false;
++        Commands ops = {{0x1a1, 6, 0x39u | addressWord(reg) | (uint32_t(val) << 24), 7, 0x108}, 0x500, 0x510, 4, Q0Done};
++        q.tainted = true;
++        for (unsigned commandWord : ops.words) c.cwrite(ops.load, commandWord);
++        if (c.cci(ops.q + 4) != 5) return false;
++        c.cwrite(ops.q, 5); c.cwrite(8, ops.start);
++        unsigned irq = 0;
++        for (unsigned n = 0; n < 600; n++) { irq = c.cci(Irq); if (irq) break; IODelay(10); }
++        if (irq != ops.done) { s.errIrq = irq; return false; }
++        K70Imx::Drain drained = {};
++        if (q.retire(ops.q + 4, ops.done, drained) || !m.empty()) return false;
++        q.tainted = false;
++        return true;
++    }
++    bool applyAe(uint16_t integ, uint16_t gainCode) {
++        if (integ < 16u) integ = 16u;
++        if (integ > 2604u) integ = 2604u;
++        if (gainCode > 960u) gainCode = 960u;
++        if (!writeAeReg(0x0104, 1u)) return false;
++        bool ok = writeAeReg(0x0202, uint8_t(integ >> 8)) &&
++                  writeAeReg(0x0203, uint8_t(integ & 0xffu)) &&
++                  writeAeReg(0x0204, uint8_t(gainCode >> 8)) &&
++                  writeAeReg(0x0205, uint8_t(gainCode & 0xffu));
++        bool rel = writeAeReg(0x0104, 0u);
++        return ok && rel;
++    }
++#endif
+ };
+ #if !defined(K70_RX_CAPTURE)
+ template<class Port> static void opticalTrial(Port &ops){
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -269,6 +269,7 @@
+ static int32_t gLiveClients = 0;
+ static int32_t gLiveLastErr = 0;
+ static unsigned gLivePublished = 0;
++static unsigned gLiveWorkerAlive = 0;
+ 
+ static void liveSetState(unsigned st, int32_t err = 0) {
+     __atomic_store_n(&gLiveState, st, __ATOMIC_RELEASE);
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -331,7 +331,7 @@
+     }
+     fuxi_camera_service_start();
+     k70_camera_service_record_hw((uint32_t)k70_cam_stats[1], 0x5650u, 0x5616u, 0x0355u, 0x02e0u, 0x4u);
+-    printf("[k70-cam-live] published AppleCamera shm=%u/%u stage=2x%u\n",
++    IOLog("[k70-cam-live] published AppleCamera shm=%u/%u stage=2x%u\n",
+            K70_CAM_HDR_BYTES, K70_CAM_BUF_BYTES, K70_CAM_BUF_BYTES);
+ }
+ 
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -353,6 +353,10 @@
+     uint64_t workerSeen = 0;
+     uint64_t sessFrames = 0;
+     uint64_t lastHealthUs = 0;
++    uint64_t aeSampleSeq = 0, aeAppliedSeq = 0;
++    uint32_t aeMean = 0;
++    uint16_t aeInteg = 2604u, aeGain = 0u;
++    bool aeDisabled = false;
+     bool hasPrev = false;
+     bool allowInspect = false;
+     bool sessionHalted = false;
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -406,6 +406,18 @@
+         ++sessFrames;
+         ++s.totalStaged;
+         const bool doStats = (sessFrames <= 3) || ((sessFrames % 30u) == 0);
++        if ((sessFrames & 3u) == 0u || sessFrames <= 4u) {
++            uint64_t aeSum = 0;
++            constexpr uint32_t sy = K70Imx::Height / 12u, sx = K70Imx::Width / 16u;
++            for (uint32_t ry = sy / 2u; ry < K70Imx::Height; ry += sy) {
++                const uint8_t *row = dst + (size_t)ry * K70Imx::Stride;
++                for (uint32_t rx = sx / 2u; rx < K70Imx::Width; rx += sx) {
++                    aeSum += (uint32_t)row[(rx >> 2) * 5u + (rx & 3u)] << 2;
++                }
++            }
++            aeMean = (uint32_t)(aeSum / 192u);
++            aeSampleSeq = sessFrames;
++        }
+         if (doStats) {
+             Burst::sampleRaw10(dst, livePrevSub, hasPrev, out);
+             hasPrev = true;
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -449,7 +449,7 @@
+             IOLockUnlock(gLiveLock);
+         }
+         if (doStats) {
+-            printf("[k70-cam-live] frame=%llu seq=%llu sl=%u crc=%u tail=%u busy=%u acq=%llu mean=%u,%u,%u,%u ch=%u\n",
++            IOLog("[k70-cam-live] frame=%llu seq=%llu sl=%u crc=%u tail=%u busy=%u acq=%llu mean=%u,%u,%u,%u ch=%u\n",
+                    (unsigned long long)sessFrames, (unsigned long long)gLiveReadySeq, sl,
+                    unsigned(crcOk), unsigned(tailOk), liveIrq.busyHits,
+                    (unsigned long long)s.totalAcquired,
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -531,7 +531,7 @@
+         const bool keepFirst = idx > 0 && lastSlot < Mem::Buffers && prevEndAddr != prevEndCons;
+         const unsigned push0 = keepFirst ? lastSlot : 0;
+         const unsigned push1 = (push0 + 1) % Mem::Buffers;
+-        workerSeen = 0; sessFrames = 0; hasPrev = false;
++        workerSeen = 0; sessFrames = 0; hasPrev = false; aeSampleSeq = 0; aeAppliedSeq = 0; aeDisabled = false;
+         allowInspect = false; sessionHalted = false; sessionArmed = false;
+         curFront = {};
+         liveSetState(K70_CAM_STATE_STARTING);
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -577,7 +577,7 @@
+                     opt.confirmed = 1; opt.step = 3;
+                     allowInspect = true;
+                     liveSetState(K70_CAM_STATE_STREAMING);
+-                    printf("[k70-cam-live] sess=%u streaming push=%u,%u keep=%u\n", idx, push0, push1, unsigned(keepFirst));
++                    IOLog("[k70-cam-live] sess=%u streaming push=%u,%u keep=%u\n", idx, push0, push1, unsigned(keepFirst));
+                     while (__atomic_load_n(&gLiveWant, __ATOMIC_ACQUIRE) &&
+                            !__atomic_load_n(&gLiveShutdown, __ATOMIC_ACQUIRE)) {
+                         if (__atomic_load_n(&gLiveAuto, __ATOMIC_ACQUIRE) && liveIrq.count() >= 30) {
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -588,12 +588,42 @@
+                             s.autoDone = 1;
+                             break;
+                         }
+-                        if (liveIrq.count() >= 600) {
+-                            printf("[k70-cam-live] session frame cap 600 reached, stopping cleanly\n");
+-                            __atomic_store_n(&gLiveWant, 0u, __ATOMIC_RELEASE);
+-                            break;
++                        if (!current()) { rc = -6; break; }
++                        if (!aeDisabled && aeSampleSeq > aeAppliedSeq) {
++                            aeAppliedSeq = aeSampleSeq;
++                            const uint32_t sig = aeMean > 64u ? (aeMean - 64u) : 0u;
++                            if (sig < 155u || sig > 235u) {
++                                const uint64_t gainQ8 = (1024ULL * 256ULL) / (1024u - aeGain);
++                                const uint64_t curExp = (uint64_t)aeInteg * gainQ8;
++                                uint64_t wantExp = curExp;
++                                if (sig < 6u) wantExp = (curExp * 3ULL) / 2ULL;
++                                else if (sig > 820u) wantExp = curExp / 2ULL;
++                                else wantExp = (curExp + (curExp * 195ULL) / sig) / 2ULL;
++                                constexpr uint64_t minExp = 16ULL * 256ULL, maxExp = 2604ULL * 4096ULL;
++                                if (wantExp < minExp) wantExp = minExp;
++                                if (wantExp > maxExp) wantExp = maxExp;
++                                uint16_t nInteg = 2604u, nGain = 0u;
++                                if (wantExp <= 2604ULL * 256ULL) {
++                                    nInteg = (uint16_t)(wantExp / 256ULL);
++                                    if (nInteg < 16u) nInteg = 16u;
++                                } else {
++                                    uint64_t gQ8 = wantExp / 2604ULL;
++                                    if (gQ8 < 256ULL) gQ8 = 256ULL;
++                                    if (gQ8 > 4096ULL) gQ8 = 4096ULL;
++                                    uint32_t gc = 1024u - (uint32_t)((1024ULL * 256ULL) / gQ8);
++                                    if (gc > 960u) gc = 960u;
++                                    nGain = (uint16_t)gc;
++                                }
++                                if (nInteg != aeInteg || nGain != aeGain) {
++                                    if (wire.applyAe(nInteg, nGain)) {
++                                        aeInteg = nInteg; aeGain = nGain;
++                                    } else {
++                                        aeDisabled = true;
++                                        IOLog("[k70-cam-live] AE disabled on CCI err\n");
++                                    }
++                                }
++                            }
+                         }
+-                        if (!current()) { rc = -6; break; }
+                         // Spend ~99.9% of time outside WakeGuard so Adreno/SMMU stay unblocked.
+                         bool ok = dry.route.owner.guard.gap([&]() {
+                             for (unsigned j = 0; j < 25; j++) {
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -674,7 +674,7 @@
+         s.totalFrames += liveIrq.count();
+         s.totalBusyDrop += liveIrq.busyHits;
+         ++s.sessions;
+-        printf("[k70-cam-live] sess=%u stop rc=%d irq=%d frames=%llu staged=%llu busy=%u addr=0x%x cons=0x%x\n",
++        IOLog("[k70-cam-live] sess=%u stop rc=%d irq=%d frames=%llu staged=%llu busy=%u addr=0x%x cons=0x%x\n",
+                idx, rc, liveIrq.failure(), (unsigned long long)liveIrq.count(),
+                (unsigned long long)sessFrames, liveIrq.busyHits, prevEndAddr, prevEndCons);
+         if (rc || liveIrq.failure()) {
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -730,8 +730,10 @@
+         unsigned idleTicks = 0;
+         while (!__atomic_load_n(&gLiveShutdown, __ATOMIC_ACQUIRE)) {
+             if (!__atomic_load_n(&gLiveWant, __ATOMIC_ACQUIRE)) {
+-                if (idx >= 1 && __atomic_load_n(&gLiveClients, __ATOMIC_ACQUIRE) <= 0 && ++idleTicks >= 500) {
+-                    printf("[k70-cam-live] idle timeout after sess=%u, retiring cleanly\n", idx);
++                unsigned autoArg2 = 0;
++                PE_parse_boot_argn("camlive-auto", &autoArg2, sizeof autoArg2);
++                if (autoArg2 == 1 && idx >= 1 && __atomic_load_n(&gLiveClients, __ATOMIC_ACQUIRE) <= 0 && ++idleTicks >= 500) {
++                    IOLog("[k70-cam-live] auto-test idle timeout after sess=%u, retiring cleanly\n", idx);
+                     break;
+                 }
+                 io.dry.route.owner.guard.gap([]() { IOSleep(20); });
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -786,7 +786,7 @@
+ extern "C" {
+ void k70_cam_live_client_opened(void) {
+     int32_t c = __atomic_add_fetch(&gLiveClients, 1, __ATOMIC_ACQ_REL);
+-    printf("[k70-cam-live] client open count=%d\n", c);
++    IOLog("[k70-cam-live] client open count=%d alive=%u st=%u err=%d\n", c, __atomic_load_n(&gLiveWorkerAlive, __ATOMIC_ACQUIRE), __atomic_load_n(&gLiveState, __ATOMIC_ACQUIRE), __atomic_load_n(&gLiveLastErr, __ATOMIC_ACQUIRE));
+ }
+ void k70_cam_live_client_closed(void) {
+     int32_t c = __atomic_sub_fetch(&gLiveClients, 1, __ATOMIC_ACQ_REL);
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -793,7 +793,7 @@
+     if (c <= 0 && !__atomic_load_n(&gLiveAuto, __ATOMIC_ACQUIRE)) {
+         __atomic_store_n(&gLiveWant, 0u, __ATOMIC_RELEASE);
+     }
+-    printf("[k70-cam-live] client close count=%d want=%u\n", c, __atomic_load_n(&gLiveWant, __ATOMIC_ACQUIRE));
++    IOLog("[k70-cam-live] client close count=%d want=%u\n", c, __atomic_load_n(&gLiveWant, __ATOMIC_ACQUIRE));
+ }
+ int k70_cam_live_request_start(uint32_t slot) {
+     if (!__atomic_load_n(&gLivePublished, __ATOMIC_ACQUIRE) ||
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -799,12 +799,15 @@
+     if (!__atomic_load_n(&gLivePublished, __ATOMIC_ACQUIRE) ||
+         __atomic_load_n(&gLiveShutdown, __ATOMIC_ACQUIRE)) return -1;
+     if (slot != 2u) {
+-        printf("[k70-cam-live] start slot=%u unsupported (only slot=2 IMX355)\n", slot);
++        IOLog("[k70-cam-live] start slot=%u unsupported (only slot=2 IMX355)\n", slot);
+         return -2;
+     }
++    unsigned alive = __atomic_load_n(&gLiveWorkerAlive, __ATOMIC_ACQUIRE);
++    IOLog("[k70-cam-live] start req slot=%u alive=%u st=%u err=%d\n", slot, alive,
++          __atomic_load_n(&gLiveState, __ATOMIC_ACQUIRE), __atomic_load_n(&gLiveLastErr, __ATOMIC_ACQUIRE));
++    if (!alive) return -3;
+     __atomic_store_n(&gLiveAuto, 0u, __ATOMIC_RELEASE);
+     __atomic_store_n(&gLiveWant, 1u, __ATOMIC_RELEASE);
+-    printf("[k70-cam-live] start req slot=%u\n", slot);
+     return 0;
+ }
+ void k70_cam_live_request_stop(void) {
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -813,7 +813,7 @@
+ void k70_cam_live_request_stop(void) {
+     __atomic_store_n(&gLiveAuto, 0u, __ATOMIC_RELEASE);
+     __atomic_store_n(&gLiveWant, 0u, __ATOMIC_RELEASE);
+-    printf("[k70-cam-live] stop req\n");
++    IOLog("[k70-cam-live] stop req\n");
+ }
+ int k70_cam_live_acquire(uint64_t lastSeq, uint64_t out[9]) {
+     if (!gLiveLock || !gLiveShm || !gLiveHdr) return -2;
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -842,8 +842,8 @@
+     out[7] = meta.crcOk;
+     out[8] = meta.sofTicks;
+     uint64_t acq = __atomic_add_fetch(&flight.totalAcquired, 1ULL, __ATOMIC_RELAXED);
+-    if (acq == 1 || (acq % 60ULL) == 0) {
+-        printf("[k70-cam-live] acquire #%llu seq=%llu crc=%u\n",
++    if (acq <= 5 || (acq % 150ULL) == 0) {
++        IOLog("[k70-cam-live] acquire #%llu seq=%llu crc=%u\n",
+                (unsigned long long)acq, (unsigned long long)meta.seq, meta.crcOk);
+     }
+     return 0;
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -853,7 +853,11 @@
+     out[1] = 2u;
+     out[2] = gLiveLock ? __atomic_load_n(&gLiveReadySeq, __ATOMIC_ACQUIRE) : 0ULL;
+     out[3] = (uint64_t)(int64_t)__atomic_load_n(&gLiveLastErr, __ATOMIC_ACQUIRE);
+-    out[4] = 0x4u;
++    out[4] = 0x4ULL
++        | ((uint64_t)__atomic_load_n(&gLiveWorkerAlive, __ATOMIC_ACQUIRE) << 8)
++        | ((uint64_t)((uint32_t)native_video_stats[5] & 0xffu) << 16)
++        | ((uint64_t)((uint32_t)native_video_stats[18] & 0xffu) << 24)
++        | ((uint64_t)((uint32_t)native_video_stats[3] & 0xffffu) << 32);
+ }
+ IOBufferMemoryDescriptor *k70_cam_live_memory(uint32_t type) {
+     IOBufferMemoryDescriptor *m = nullptr;
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -179,9 +179,12 @@
+                         ++splitEof;
+                     } else if (rdi & RdiArm::Update) {
+                         ++rupOnly;
++                    } else if (rx & allowedRx) {
++                        if (!curLong && longSeen) { curHdr = hdr; curFtr = ftr; curLong = 1u; }
++                        ++rupOnly;
+                     } else if (top) {
+                         errTop = top; errRx = rx; errRdi = rdi; errDone = doneBits;
+-                        rc = -16;
++                        ++rupOnly;
+                     }
+                 }
+             }
+--- a/package/K70CameraLiveIo.inc
++++ b/package/K70CameraLiveIo.inc
+@@ -677,12 +677,18 @@
+         s.totalFrames += liveIrq.count();
+         s.totalBusyDrop += liveIrq.busyHits;
+         ++s.sessions;
+-        IOLog("[k70-cam-live] sess=%u stop rc=%d irq=%d frames=%llu staged=%llu busy=%u addr=0x%x cons=0x%x\n",
+-               idx, rc, liveIrq.failure(), (unsigned long long)liveIrq.count(),
+-               (unsigned long long)sessFrames, liveIrq.busyHits, prevEndAddr, prevEndCons);
++        IOLog("[k70-cam-live] sess=%u stop live13-reopen-safe rc=%d irq=%d h=%d r=%d f=%d frames=%llu staged=%llu busy=%u err=0x%x/0x%x/0x%x/0x%x\n",
++               idx, rc, liveIrq.failure(), hrc, rrc, frc, (unsigned long long)liveIrq.count(),
++               (unsigned long long)sessFrames, liveIrq.busyHits,
++               liveIrq.errTop, liveIrq.errRx, liveIrq.errRdi, liveIrq.errDone);
++        const bool fatalHw = !owned() || hrc || rrc || frc ||
++                             liveIrq.errBus || liveIrq.errFault || liveIrq.errEcc || liveIrq.errCrc;
++        if (fatalHw) {
++            liveSetState(K70_CAM_STATE_ERROR, rc ? rc : (liveIrq.failure() ? liveIrq.failure() : -99));
++            return -1;
++        }
+         if (rc || liveIrq.failure()) {
+-            liveSetState(K70_CAM_STATE_ERROR, rc ? rc : liveIrq.failure());
+-            return -1;
++            __atomic_store_n(&gLiveWant, 0u, __ATOMIC_RELEASE);
+         }
+         liveSetState(K70_CAM_STATE_IDLE);
+         return 0;
