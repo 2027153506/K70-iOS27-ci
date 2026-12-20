@@ -34,7 +34,20 @@ def firmware_input(live,stock):
         require(set(result['/chosen'].properties)=={'phandle'},'unexpected boot arguments, initrd or seed')
         atomic(FDT,dtb.read_bytes())
 def hardware_tree(live,stock):
-    subprocess.run(['dtc','-I','dts','-O','dtb','-i',BOARD/'dts','-i',SRC/'UniXNU-sm8550-common/dts',
+    # 本机适配：暂存的 8 GiB DTS 必须排在 BOARD/'dts' 之前，dtc 的 include 才会
+    # 解析到它而不是源树的 6 GiB 版本。暂存由 tools/local_dts.py 生成，
+    # 它复制固定版源文件、应用 local-patches/dts-8gib-window.patch 并校验摘要，
+    # 不改动源树。暂存缺失或不通过校验时本步必须失败，而不是悄悄用 6 GiB 版本。
+    import local_machine as _lm
+    stage=ROOT/_lm.DTS_STAGE_DIR/'dts'
+    staged=stage/'vermeer.dts'
+    require(staged.is_file(),'missing staged 8 GiB DTS; run tools/local_dts.py first')
+    staged_text=staged.read_text(encoding='utf-8')
+    require('<0x08 0xc0000000 0x02 0x00000000>' in staged_text,
+            'staged DTS does not carry the 8 GiB window declaration')
+    require('<0x08 0xc0000000 0x01 0x80000000>' not in staged_text,
+            'staged DTS still carries the 6 GiB declaration')
+    subprocess.run(['dtc','-I','dts','-O','dtb','-i',stage,'-i',BOARD/'dts','-i',SRC/'UniXNU-sm8550-common/dts',
                    '-i',PORT.parent/'vermeer-v57ap-input','-o',HW,PORT/'vermeer-cn.dts'],check=True)
     hw=nodes(HW)
     require(registers(hw['/memory@8c0000000'])==[WINDOW],'XNU memory')

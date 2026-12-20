@@ -120,3 +120,9 @@ TOUCH_PATCH_PID = 'GEST'
 TOUCH_PATCH_VID = '00010104'
 TOUCH_CONFIG_ID = '653a5610'
 TOUCH_PANEL = 'mdss_dsi_n11_42_02_0a_dsc_cmd'
+
+# ---------------------------------------------------------------- 板级 DTS 暂存
+# tools/local_dts.py 把固定版 src/UniXNU-vermeer/dts/vermeer.dts 复制到这里、
+# 应用 local-patches/dts-8gib-window.patch 并校验；vermeer_board.py 把
+# <DTS_STAGE_DIR>/dts 排在 BOARD/'dts' 之前传给 dtc。源树不动。
+DTS_STAGE_DIR = 'build/local-dts'

@@ -1,6 +1,6 @@
---- a/dts/vermeer.dts
-+++ b/dts/vermeer.dts
-@@ -40,7 +40,8 @@
+--- a/dts/vermeer.dts	2026-12-20 21:17:47.792383700 +0800
++++ b/dts/vermeer.dts	2026-12-20 21:17:47.869273400 +0800
+@@ -41,7 +41,8 @@
      // ADT describes one range only, so this declaration follows the window, not the 16 GiB part.
      memory@8c0000000 {
          device_type = "memory";
@@ -8,5 +8,5 @@
 +        // 本机适配：8 GiB 窗口 [0x8c0000000, 0xac0000000)，落在 9 GiB 连续 RAM 内。
 +        reg = <0x08 0xc0000000 0x02 0x00000000>;
      };
-
+ 
      reserved-memory {
