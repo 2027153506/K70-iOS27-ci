@@ -30,6 +30,8 @@ on:
           - inputs
           - validate
           - iphone
+          - diagnostic
+          - clt
         default: validate
 
 env:
@@ -310,7 +312,7 @@ jobs:
           cat reports/build.json
 
       - name: Build the v57ap native kernel (day chain step 2)
-        if: contains(fromJSON('["iphone"]'), inputs.stop_after)
+        if: contains(fromJSON('["iphone","diagnostic","clt"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           # validate() is the gate iphone.prepare() opens with; it now passes on a
@@ -322,6 +324,28 @@ jobs:
           ls -l "$K"
           echo "--- kernel.json ---"
           cat "$K/kernel.json"
+
+      - name: Build the diagnostic kernel (day chain step 3)
+        if: contains(fromJSON('["diagnostic","clt"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          # day_ios27_full.prepare() reads base.DEV = build/vermeer-v57ap/xnu/vermeer
+          # and base.STAGE/.cache/sources, both produced here. It needs the v57ap
+          # tree from the previous stage, not its own clone.
+          ./bin/diagnostic-kernel 2>&1 | tail -40
+          ls -l build/vermeer-v57ap/xnu/out/vermeer/$PHONE/vermeer/kernel/ || true
+
+      - name: Build the CLT LTO reference kernel (day chain step 4)
+        if: contains(fromJSON('["clt"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          # day_ios27_full.compile_and_prelink() prelinks against base.CLT_REF =
+          # build/iphone-release-clt/build/xnu/fileset-reference/
+          # mach.release.bcm2837.unstripped.noctf, rebuilt here under the Command
+          # Line Tools compiler so it is a genuine second-compiler reference.
+          ./bin/host python tools/reference_trial.py 2>&1 | tail -40
+          ls -l build/iphone-release-clt/build/xnu/fileset-reference/ || true
+          cat build/iphone-release-clt/toolchain.json || true
 
       - name: Collect the rebuilt inputs
         if: always()
