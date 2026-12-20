@@ -29,6 +29,7 @@ on:
           - menu
           - inputs
           - validate
+          - iphone
         default: validate
 
 env:
@@ -36,6 +37,7 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
   REF_OS: ipados-27.0.1-24A446
+  PHONE: ios-27.0.1-24A446-v57ap
   # src/UniXNU/scripts/prepare-xnu-source.py restores the omitted DriverKit headers
   # from the GitHub contents API. Anonymous calls share a small per-address quota
   # that hosted runners exhaust (HTTP 403 rate limit); the script already sends a
@@ -307,11 +309,31 @@ jobs:
           echo "--- build.json ---"
           cat reports/build.json
 
+      - name: Build the v57ap native kernel (day chain step 2)
+        if: inputs.stop_after == 'iphone'
+        run: |
+          set -euo pipefail
+          # validate() is the gate iphone.prepare() opens with; it now passes on a
+          # clean checkout, so tools/iphone.py native can run. It compiles the
+          # ios-27.0.1-24A446-v57ap kernel without prelinking and writes
+          # build/iphone-config/out/vermeer/<PHONE>/vermeer/kernel/kernel.macho.
+          ./bin/iphone-build native 2>&1 | tail -60
+          K="build/iphone-config/out/vermeer/$PHONE/vermeer/kernel"
+          ls -l "$K"
+          echo "--- kernel.json ---"
+          cat "$K/kernel.json"
+
       - name: Collect the rebuilt inputs
         if: always()
         run: |
           set +e
           mkdir -p rebuild-out
+          K="build/iphone-config/out/vermeer/$PHONE/vermeer/kernel"
+          if [ -f "$K/kernel.macho" ]; then
+            cp "$K/kernel.macho" rebuild-out/kernel.macho
+            cp "$K/kernel.json" rebuild-out/kernel.json
+            echo "collected kernel"
+          fi
           for f in logs/k70-preflight.log build/dt/vermeer.dtb \
                    build/reference/vermeer-menu-only.reference.img \
                    reports/iphone-preflight.json reports/build.json unittest.log base-build.log; do
