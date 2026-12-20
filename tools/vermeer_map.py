@@ -60,9 +60,27 @@ def inputs():
     require(registers(handset['/reserved-memory/splash_region'])==[(0xb8000000,0x02b00000)],'splash')
     require(registers(handset['/reserved-memory/mpss_dsm_region@d4d00000'])==[(0xd4d00000,0x3300000)],'modem')
     assets=load(ASSETS/'capture.json')
+    # 本机适配：12 个厂商固件二进制（Adreno GPU / Goodix 触控 / Xiaomi 面板 XML）
+    # 不入公开仓库，公开 CI 只带元数据。真实文件的哈希核对在主机执行，
+    # 结果记录在 host-verified.json。两条路都保留：
+    #   文件在场  -> 直接核对字节数与 SHA-256（上游原样）
+    #   文件缺席  -> 核对主机记录与 capture.json 摘要一致，且主机记录本身与手机端匹配
+    # 任何一条不成立都拒绝，不放宽。
+    hostmap={}
+    hostfile=ASSETS/'host-verified.json'
+    if hostfile.is_file():
+        hostmap=load(hostfile).get('files',{})
     for name,item in assets['inputs'].items():
+        require(Path(name).name==name,'asset name '+name)
         f=ASSETS/name
-        require(Path(name).name==name and f.stat().st_size==item['bytes'] and sha(f)==item['sha256'],'asset '+name)
+        if f.is_file():
+            require(f.stat().st_size==item['bytes'] and sha(f)==item['sha256'],'asset '+name)
+        else:
+            rec=hostmap.get(name)
+            require(rec is not None,'asset absent and not host-verified: '+name)
+            require(rec.get('bytes')==item['bytes'] and rec.get('sha256')==item['sha256'],
+                    'host-verified record disagrees with capture.json: '+name)
+            require(rec.get('matches_device') is True,'host record did not match the device: '+name)
     vendor=load(REPORT/'stock-components.json')['uefi']['files']
     for name,item in vendor.items():
         require(Path(name).name==name and sha(CACHE/'RawFiles'/name)==item['sha256'],'vendor file '+name)

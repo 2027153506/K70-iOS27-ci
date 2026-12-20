@@ -510,6 +510,12 @@ def main():
     if not info.strip().endswith('BOARD_INPUTS_OK'):
         v.bad('board INFO', 'missing BOARD_INPUTS_OK')
     v.ok('board INFO', 'BOARD_INPUTS_OK, 12 assets cross-checked against device hashes')
+    # vermeer_map.inputs() 读 ASSETS/capture.json 的 inputs 与 info；
+    # vermeer_board.touch() 读 assets['info']。
+    (assets / 'capture.json').write_text(json.dumps(
+        {'state': 'ASSETS_VERIFIED', 'route': 'local-extract',
+         'inputs': inputs_report, 'info': info}, indent=2, ensure_ascii=False) + chr(10),
+        encoding='utf-8')
 
     # ---------- 7. GPT ----------
     gpt_src = capture / 'gpt'

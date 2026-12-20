@@ -1,0 +1,9 @@
+{
+  "fdt": "e85db76fe9bba3cff43d53fa15df4b22e0c4d20b2419c63b2deeca36ee367a1f",
+  "dtb_idx": 2,
+  "dtbo_idx": 53,
+  "build": "OS3.0.318.0.WNKCNXM",
+  "active_slot": "a",
+  "route": "local-extract",
+  "readback": "BOARD ro.boot.dtb_idx 2\nBOARD ro.boot.dtbo_idx 53\nBOARD ro.boot.hwversion 7.9.0\nBOARD ro.boot.hwlevel MP\nBOARD ro.boot.hwc CN\n"
+}

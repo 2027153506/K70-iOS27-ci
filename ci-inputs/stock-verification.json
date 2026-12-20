@@ -1,0 +1,104 @@
+{
+  "build": "OS3.0.318.0.WNKCNXM",
+  "route": "local-extract",
+  "ota_url": null,
+  "ota_metadata_signature_verified": false,
+  "signed_metadata_is_not_full_zip": false,
+  "phone_side_hash_verified": true,
+  "active_slot": "a",
+  "active_signed_matches": 0,
+  "other_slot_same_as_active_ota": 0,
+  "images": {
+    "boot_a": {
+      "size": 201326592,
+      "phone_sha256": "38c7997cafe62f4060a32e4fd7132ac856a07446ecd0515220c5802c51079923",
+      "ota_signed_range_verified": false
+    },
+    "boot_b": {
+      "size": 201326592,
+      "phone_sha256": "38c7997cafe62f4060a32e4fd7132ac856a07446ecd0515220c5802c51079923",
+      "ota_signed_range_verified": false
+    },
+    "dtbo_a": {
+      "size": 25165824,
+      "phone_sha256": "b1a793c0f78752bb572c0a95680e764e0502fe830adf4902478c9bfbfd619c0b",
+      "ota_signed_range_verified": false
+    },
+    "dtbo_b": {
+      "size": 25165824,
+      "phone_sha256": "b1a793c0f78752bb572c0a95680e764e0502fe830adf4902478c9bfbfd619c0b",
+      "ota_signed_range_verified": false
+    },
+    "init_boot_a": {
+      "size": 8388608,
+      "phone_sha256": "706e90f49b33f40dda39c941d8aa746d1593af89f2d3eb4d773a3429e8a4ffe9",
+      "ota_signed_range_verified": false
+    },
+    "init_boot_b": {
+      "size": 8388608,
+      "phone_sha256": "c27595f9ceb33b76082448ce890df74fb341437a7c7b736262e8e20d68fad957",
+      "ota_signed_range_verified": false
+    },
+    "recovery_a": {
+      "size": 104857600,
+      "phone_sha256": "994af35d531ecbad8a77ee8487551dd6a98cd494e0b1029e80a556510cb5488f",
+      "ota_signed_range_verified": false
+    },
+    "recovery_b": {
+      "size": 104857600,
+      "phone_sha256": "994af35d531ecbad8a77ee8487551dd6a98cd494e0b1029e80a556510cb5488f",
+      "ota_signed_range_verified": false
+    },
+    "vbmeta_a": {
+      "size": 131072,
+      "phone_sha256": "cd42cc3f12329a6ecc21923aba8c705c0a398e8fd7d7136872fc7d26774f29c4",
+      "ota_signed_range_verified": false
+    },
+    "vbmeta_b": {
+      "size": 131072,
+      "phone_sha256": "cd42cc3f12329a6ecc21923aba8c705c0a398e8fd7d7136872fc7d26774f29c4",
+      "ota_signed_range_verified": false
+    },
+    "vbmeta_system_a": {
+      "size": 131072,
+      "phone_sha256": "5f179a92b47b672374a56d47f9e7ab8048edb6a5ee9703a86d481fbf8cb87af7",
+      "ota_signed_range_verified": false
+    },
+    "vbmeta_system_b": {
+      "size": 131072,
+      "phone_sha256": "5f179a92b47b672374a56d47f9e7ab8048edb6a5ee9703a86d481fbf8cb87af7",
+      "ota_signed_range_verified": false
+    },
+    "vendor_boot_a": {
+      "size": 100663296,
+      "phone_sha256": "29bca2e791cf357c8cf80204df26876584440039af26ed58d85f1b7194890620",
+      "ota_signed_range_verified": false
+    },
+    "vendor_boot_b": {
+      "size": 100663296,
+      "phone_sha256": "29bca2e791cf357c8cf80204df26876584440039af26ed58d85f1b7194890620",
+      "ota_signed_range_verified": false
+    }
+  },
+  "dt": {
+    "base_count": 8,
+    "overlay_count": 57,
+    "selected_base": 2,
+    "selected_overlay": 53,
+    "merged_sha256": "d4dd2e8807044cf13f735d64a4434a22d48370472c1b5b3e9322f857511647dc"
+  },
+  "gpt": {
+    "sda": {
+      "entries": 30
+    },
+    "sde": {
+      "entries": 76
+    }
+  },
+  "not_evaluated": [
+    "Xiaomi OTA 元数据签名（tools/verify_stock.py:metadata）",
+    "14 个分区与 OTA 签名范围的逐项比对（tools/verify_stock.py:verify_copies）",
+    "vendor otacerts.zip 的厂商证书指纹",
+    "AOSP update_metadata.proto 的 schema 摘要"
+  ]
+}

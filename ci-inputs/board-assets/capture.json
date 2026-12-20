@@ -1,0 +1,67 @@
+{
+  "state": "ASSETS_VERIFIED",
+  "route": "local-extract",
+  "inputs": {
+    "goodix_cfg_group_vermeer.bin": {
+      "bytes": 1601,
+      "sha256": "b1637e491de4f36ac87d04842d41ea9cff7cc29425965e2ba58a35f04c418810",
+      "source": "/odm/firmware/goodix_cfg_group_vermeer.bin"
+    },
+    "goodix_cfg_group_vermeer_SelfDis.bin": {
+      "bytes": 1601,
+      "sha256": "5fd765f80e4263648f8889c1e0e8778435a1d5638b27a59e51b8c7c2542f8e34",
+      "source": "/odm/firmware/goodix_cfg_group_vermeer_SelfDis.bin"
+    },
+    "goodix_firmware_vermeer.bin": {
+      "bytes": 223744,
+      "sha256": "8a0f2d764b138eada0421414098cdbaa3977a14e8d631fa4eea67f2759be3975",
+      "source": "/odm/firmware/goodix_firmware_vermeer.bin"
+    },
+    "vermeer_thp_config.ini": {
+      "bytes": 17718,
+      "sha256": "70c3cb442bf0419c8abf56190504d9ebc51b51db3100f8673bce84b215fabac2",
+      "source": "/odm/firmware/vermeer_thp_config.ini"
+    },
+    "a740_sqe.fw": {
+      "bytes": 76724,
+      "sha256": "96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473",
+      "source": "/vendor/firmware/a740_sqe.fw"
+    },
+    "a740_zap.elf": {
+      "bytes": 5168,
+      "sha256": "3cbdf8d0ca6744c368170e8d248c409c3b93963e56fa1ef0d3951eae0ef5148b",
+      "source": "/vendor/firmware/a740_zap.elf"
+    },
+    "a740_zap.mdt": {
+      "bytes": 4044,
+      "sha256": "5d33636cd1a8f38670ef772d0bc7a7310b45bb15a5879dbab936ea9823d9c2dd",
+      "source": "/vendor/firmware/a740_zap.mdt"
+    },
+    "a740_zap.b00": {
+      "bytes": 148,
+      "sha256": "2fb7b6afa4387a8ba81e1faf0c35ac1c6fd6294118426d5b45946d75f4e3e339",
+      "source": "/vendor/firmware/a740_zap.b00"
+    },
+    "a740_zap.b01": {
+      "bytes": 1072,
+      "sha256": "21c0afb7418fe901d688327bbc7423898cc3d6ca93d77adff8294c6fca30fbcd",
+      "source": "/vendor/firmware/a740_zap.b01"
+    },
+    "a740_zap.b02": {
+      "bytes": 3896,
+      "sha256": "2d42e8d42d656f165d81924e73bcdc2bb89b60974e2fd2428de9f9443705a639",
+      "source": "/vendor/firmware/a740_zap.b02"
+    },
+    "gmu_gen70200.bin": {
+      "bytes": 66844,
+      "sha256": "1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd98",
+      "source": "/vendor/firmware/gmu_gen70200.bin"
+    },
+    "mdss_dsi_n11_42_02_0a_dsc_cmd_mi.xml": {
+      "bytes": 70430,
+      "sha256": "32ab4217d77c6886f42ca8e46fcb36d1ee52f22710d1f5df2e41369ce71ca7ee",
+      "source": "/odm/etc/mdss_dsi_n11_42_02_0a_dsc_cmd_mi.xml"
+    }
+  },
+  "info": "0\n\nrom_pid:BERLIN\n\nrom_vid:020004\n\npatch_pid:GEST\n\npatch_vid:00010104\n\nsensorid:255\n\nconfig_id:653a5610\n\nconfig_version:5a\n\nDriverVersion:v1.3.4\n\nirq:322\n\nstate:enabled\n\npanel_name=mdss_dsi_n11_42_02_0a_dsc_cmd\n\n0xC0\n\n680000000 615000000 550000000 475000000 401000000 348000000 295000000 220000000 \n\n\n\n322:     181013          0          0          0          0          0          0          0   msmgpio  25 Edge      xiaomi_tpgoodix_ts\n\n01d84000-01d86fff : 1d84000.ufshc ufs_mem\n\n01d88000-01d8ffff : 1d84000.ufshc ufs_ice\n\n01d90000-01d98fff : 1d84000.ufshc ufs_ice_hwkm\n\n03da0000-03ddffff : 3da0000.kgsl-smmu base\n\n811d0000-811fffff : System RAM\n\n81480000-819fffff : System RAM\n\n81a40000-81bfffff : System RAM\n\n81cf4000-81cfffff : System RAM\n\n81f20000-825fffff : System RAM\n\n82800000-8a7fffff : System RAM\n\n9b09c000-9b0fffff : System RAM\n\na3080000-a4a7ffff : System RAM\n\na4a81000-d4cfffff : System RAM\n\ne7cb0000-ff7fffff : System RAM\n\nffe00000-ffffffff : System RAM\n\n880000000-8b9cfffff : System RAM\n\n8b9f00000-8bbcfffff : System RAM\n\n8c0000000-affffefff : System RAM\n\nlrwxrwxrwx 1 root root 0 2026-12-20 19:23 /sys/bus/spi/devices/spi0.0/of_node -> ../../../../../../../../firmware/devicetree/base/soc/qcom,qupv3_1_geni_se@ac0000/spi@a90000/goodix@0\n\nlrwxrwxrwx 1 root root 0 2026-12-20 19:23 /sys/class/kgsl/kgsl-3d0/device/of_node -> ../../../../firmware/devicetree/base/soc/qcom,kgsl-3d0@3d00000\n\n6bf906b7b7d74cbc435d48a4f860da6493a720058643c32e522dea102e24de5b  /vendor/lib/modules/goodix_core.ko\n\nBOARD_INPUTS_OK\n\n"
+}

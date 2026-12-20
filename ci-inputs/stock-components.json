@@ -1,0 +1,39 @@
+{
+  "uefi": {
+    "bytes": 5242880,
+    "sha256": "a1b68d21428b770a48b6358ca229b96b733cca638d8d4faf607a0a4d8e93cadb",
+    "segments": {
+      "segments": [
+        {
+          "base": "0xa7000000",
+          "size": "0x2cd000",
+          "offset": 4096,
+          "bytes": 2936832
+        }
+      ]
+    },
+    "files": {
+      "uefiplat.cfg": {
+        "ffs_guid": "dde58710-41cd-4306-dbfb-3fa90bb1d2dd",
+        "bytes": 8323,
+        "sha256": "3208aee1f7a0c1264c5166dc14d1f026f9c64754c99c551b70888f26843a6cbb"
+      },
+      "SecParti.cfg": {
+        "ffs_guid": "a1e235de-e825-4591-9623-c43175811826",
+        "bytes": 5150,
+        "sha256": "fec3e97db6b6ffcccde69c5047f7631469350d79d204cab6270d882fdab201d7"
+      },
+      "Panel_N11_42_02_0a_dsc_cmd.xml": {
+        "ffs_guid": "ffeae931-57ca-449b-ae6a-a9d68a7a8790",
+        "bytes": 4846,
+        "sha256": "06ee60cca0b09f7839da5f986ef7ee44c16bb6c9d201849eb28a29e05432567b",
+        "timing": {
+          "HorizontalActive": 1440,
+          "VerticalActive": 3200,
+          "DSIRefreshRate": 3932160
+        }
+      }
+    }
+  },
+  "route": "local-extract"
+}

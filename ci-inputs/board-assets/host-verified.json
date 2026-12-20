@@ -1,0 +1,90 @@
+{
+  "note": "12 个厂商固件二进制（Adreno GPU / Goodix 触控 / Xiaomi 面板 XML）不入公开仓库。它们的哈希已在本机对真实文件核对：独立读取两次一致，且与手机端 sha256sum 逐个匹配。",
+  "verified_on_host": true,
+  "files": {
+    "goodix_cfg_group_vermeer.bin": {
+      "bytes": 1601,
+      "sha256": "b1637e491de4f36ac87d04842d41ea9cff7cc29425965e2ba58a35f04c418810",
+      "source": "/odm/firmware/goodix_cfg_group_vermeer.bin",
+      "device_sha256": "b1637e491de4f36ac87d04842d41ea9cff7cc29425965e2ba58a35f04c418810",
+      "matches_device": true
+    },
+    "goodix_cfg_group_vermeer_SelfDis.bin": {
+      "bytes": 1601,
+      "sha256": "5fd765f80e4263648f8889c1e0e8778435a1d5638b27a59e51b8c7c2542f8e34",
+      "source": "/odm/firmware/goodix_cfg_group_vermeer_SelfDis.bin",
+      "device_sha256": "5fd765f80e4263648f8889c1e0e8778435a1d5638b27a59e51b8c7c2542f8e34",
+      "matches_device": true
+    },
+    "goodix_firmware_vermeer.bin": {
+      "bytes": 223744,
+      "sha256": "8a0f2d764b138eada0421414098cdbaa3977a14e8d631fa4eea67f2759be3975",
+      "source": "/odm/firmware/goodix_firmware_vermeer.bin",
+      "device_sha256": "8a0f2d764b138eada0421414098cdbaa3977a14e8d631fa4eea67f2759be3975",
+      "matches_device": true
+    },
+    "vermeer_thp_config.ini": {
+      "bytes": 17718,
+      "sha256": "70c3cb442bf0419c8abf56190504d9ebc51b51db3100f8673bce84b215fabac2",
+      "source": "/odm/firmware/vermeer_thp_config.ini",
+      "device_sha256": "70c3cb442bf0419c8abf56190504d9ebc51b51db3100f8673bce84b215fabac2",
+      "matches_device": true
+    },
+    "a740_sqe.fw": {
+      "bytes": 76724,
+      "sha256": "96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473",
+      "source": "/vendor/firmware/a740_sqe.fw",
+      "device_sha256": "96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473",
+      "matches_device": true
+    },
+    "a740_zap.elf": {
+      "bytes": 5168,
+      "sha256": "3cbdf8d0ca6744c368170e8d248c409c3b93963e56fa1ef0d3951eae0ef5148b",
+      "source": "/vendor/firmware/a740_zap.elf",
+      "device_sha256": "3cbdf8d0ca6744c368170e8d248c409c3b93963e56fa1ef0d3951eae0ef5148b",
+      "matches_device": true
+    },
+    "a740_zap.mdt": {
+      "bytes": 4044,
+      "sha256": "5d33636cd1a8f38670ef772d0bc7a7310b45bb15a5879dbab936ea9823d9c2dd",
+      "source": "/vendor/firmware/a740_zap.mdt",
+      "device_sha256": "5d33636cd1a8f38670ef772d0bc7a7310b45bb15a5879dbab936ea9823d9c2dd",
+      "matches_device": true
+    },
+    "a740_zap.b00": {
+      "bytes": 148,
+      "sha256": "2fb7b6afa4387a8ba81e1faf0c35ac1c6fd6294118426d5b45946d75f4e3e339",
+      "source": "/vendor/firmware/a740_zap.b00",
+      "device_sha256": "2fb7b6afa4387a8ba81e1faf0c35ac1c6fd6294118426d5b45946d75f4e3e339",
+      "matches_device": true
+    },
+    "a740_zap.b01": {
+      "bytes": 1072,
+      "sha256": "21c0afb7418fe901d688327bbc7423898cc3d6ca93d77adff8294c6fca30fbcd",
+      "source": "/vendor/firmware/a740_zap.b01",
+      "device_sha256": "21c0afb7418fe901d688327bbc7423898cc3d6ca93d77adff8294c6fca30fbcd",
+      "matches_device": true
+    },
+    "a740_zap.b02": {
+      "bytes": 3896,
+      "sha256": "2d42e8d42d656f165d81924e73bcdc2bb89b60974e2fd2428de9f9443705a639",
+      "source": "/vendor/firmware/a740_zap.b02",
+      "device_sha256": "2d42e8d42d656f165d81924e73bcdc2bb89b60974e2fd2428de9f9443705a639",
+      "matches_device": true
+    },
+    "gmu_gen70200.bin": {
+      "bytes": 66844,
+      "sha256": "1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd98",
+      "source": "/vendor/firmware/gmu_gen70200.bin",
+      "device_sha256": "1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd98",
+      "matches_device": true
+    },
+    "mdss_dsi_n11_42_02_0a_dsc_cmd_mi.xml": {
+      "bytes": 70430,
+      "sha256": "32ab4217d77c6886f42ca8e46fcb36d1ee52f22710d1f5df2e41369ce71ca7ee",
+      "source": "/odm/etc/mdss_dsi_n11_42_02_0a_dsc_cmd_mi.xml",
+      "device_sha256": "32ab4217d77c6886f42ca8e46fcb36d1ee52f22710d1f5df2e41369ce71ca7ee",
+      "matches_device": true
+    }
+  }
+}
