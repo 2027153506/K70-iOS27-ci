@@ -83,3 +83,40 @@ def data_capacity_gib():
         '必须先确定 24A446 根卷实际占用（build/iphone-volumes/verified/OS.raw），'
         '再按 driver 预留与元数据留余量后定值。'
         % (UNIXNU_BYTES / 2 ** 30, DATA_REGION_BLOCKS * 4096 / 2 ** 30))
+
+
+# ---------------------------------------------------------------- 板级索引（手机实测）
+# 2026-12-20 getprop 实测。上游 tools/verify_stock.py:122 硬断言 (2, 54)，
+# 但本机 bootloader 实际选中的是 (2, 53)——53 是 54 的超集（多 11 个 fragment）。
+DTB_IDX = 2
+DTBO_IDX = 53
+
+# ---------------------------------------------------------------- 高位内存（8 GiB 方案）
+# 沿用旧 iOS 26 工程已实测成功的参数（交接.md + work/boot-pipeline/build-early10.py）。
+# 本机 live /memory 在 0x980000000 处分段：3 GiB + 6 GiB；/proc/iomem 报告 9 GiB 连续。
+HIGH_WINDOW_BASE = 0x8c0000000
+# 8 GiB owned 窗口，落在 [0x8C0000000, 0xAC0000000)，在 9 GiB 连续 RAM 之内。
+OWNED_MEMORY_SIZE = 0x200000000
+# UEFI 自由区间必须按 live /memory 的实际分段划分，否则 vermeer_map.check() 的
+# any(inside(r, b) for b in registers(live['/memory'])) 会因跨越 0x980000000 而失败。
+UEFI_FREE_REGIONS = {
+    'DRAM bank 1 high': (0x8c0000000, 0xc0000000),   # [0x8C0000000, 0x980000000) 3 GiB
+    'DRAM bank 2': (0x980000000, 0x140000000),       # [0x980000000, 0xAC0000000) 5 GiB
+}
+ADT_EXCLUDED_RANGES = 64
+ADT_OUTSIDE_RANGES = 64
+ADT_OUTSIDE_RESERVED = ['0xB8000000:0x2B00000']
+ADT_LOADER_INPUTS = True
+# DarwinBoot 在 excluded 表存在时走 AllocateSpan + window-auto；本机需要 window-auto=0
+# 才能落在实测高位 span 上（与旧工程一致）。
+EXTRA_KERNEL_ARGS = ('window-auto=0', 'memory-outside=1')
+
+# ---------------------------------------------------------------- 触控（第三方 ROM 的 patch 固件）
+# IC 身份由固件头独立确认：goodix_firmware_vermeer.bin offset 8 = "BERLIN"、
+# offset 17 = "9916R"，即 Goodix Berlin GT9916R，与上游期望的型号一致。
+# 差异只在 patch 固件的自标识字段（第二个头 offset 21892）。
+TOUCH_IC = 'goodix-berlin-gt9916r'
+TOUCH_PATCH_PID = 'GEST'
+TOUCH_PATCH_VID = '00010104'
+TOUCH_CONFIG_ID = '653a5610'
+TOUCH_PANEL = 'mdss_dsi_n11_42_02_0a_dsc_cmd'

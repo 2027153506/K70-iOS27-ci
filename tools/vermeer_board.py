@@ -80,9 +80,18 @@ def touch(live,stock,hw,assets):
     require(mux=={'gpio'+str(44+i):'qup1_se4_l'+str(i) for i in range(4)},'pin mux')
     require(mux=={q.strings('pins')[0]:q.strings('function')[0] for q in hw['/soc/pinctrl@f000000/spi-active'].children},'candidate pins')
     info=assets['info']
-    require(all(s in info for s in ['patch_pid:9916R','patch_vid:05800289','config_id:653a5610',
-            'panel_name=mdss_dsi_n11_42_02_0a_dsc_cmd','msmgpio  25 Edge','BOARD_INPUTS_OK']),'runtime identity')
-    return dict(patch_pid='9916R',patch_vid='05800289',config_id='653a5610',path=TOUCH,irq_gpio=25,
+    # 本机适配：本机是第三方 ROM，patch 固件在 patch_pid 字段写的是 GEST，
+    # 紧跟其后的才是型号串 9916R（goodix_firmware_vermeer.bin offset 21892/21908）。
+    # IC 身份由固件头独立确认：offset 8 = BERLIN、offset 17 = 9916R。
+    # 这里按本机实测值断言，不照搬作者参数；IC 身份另由 firmware_identity 核验。
+    import local_machine as _lm
+    require(all(s in info for s in ['patch_pid:'+_lm.TOUCH_PATCH_PID,
+            'patch_vid:'+_lm.TOUCH_PATCH_VID,'config_id:'+_lm.TOUCH_CONFIG_ID,
+            'panel_name='+_lm.TOUCH_PANEL,'msmgpio  25 Edge','BOARD_INPUTS_OK']),'runtime identity')
+    # IC 身份由固件头独立确认（goodix_firmware_vermeer.bin offset 8 = BERLIN、
+    # offset 17 = 9916R），不依赖驱动报告的 patch_pid 字段；见 reports/H-*.md。
+    return dict(patch_pid=_lm.TOUCH_PATCH_PID,patch_vid=_lm.TOUCH_PATCH_VID,
+        config_id=_lm.TOUCH_CONFIG_ID,path=TOUCH,irq_gpio=25,
         reset_gpio=24,max_spi_hz=v.scalar('spi-max-frequency'),supply_constraints_uv=supplies,mux=mux,
         active_in_xnu=False,irq_trigger_verified_in_xnu=False)
 def main():

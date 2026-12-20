@@ -131,7 +131,9 @@ def overlays(data):
 def merge():
     raw=load(HANDSET/'readback.json')['readback']
     a,b=[int(re.search('BOARD ro[.]boot[.]'+k+r'_idx (\d+)\n',raw)[1]) for k in ['dtb','dtbo']]
-    require((a,b)==(2,54),'unexpected selected indices')
+    # 本机适配：上游硬断言 (2,54)；本机 bootloader 实际选中 (2,53)，
+    # 且 53 是 54 的超集（多 11 个 fragment），用 54 会静默丢配置。
+    require((a,b)==(local_machine.DTB_IDX,local_machine.DTBO_IDX),'unexpected selected indices')
     bases=dtb_images((FOLDER/'vendor_boot_b.img').read_bytes())
     ovs=overlays((FOLDER/'dtbo_b.img').read_bytes())
     base=STOCK/f'base-{a}.dtb'; overlay=STOCK/f'overlay-{b}.dtbo'; out=STOCK/'merged.dtb'

@@ -24,13 +24,13 @@ def stage():
         if rel==MEM:
             start=original.index('  // DRAM between')
             end=original.index('  {"IMEM Base"',start)
-            revised=original[:start]+'''  // 23113RKC6C, 7.9.0, DTB 2 + DTBO 54. Keep the modem DSM carveout out of RAM.
+            revised=original[:start]+'''  // 23113RKC6C, 7.9.0, DTB 2 + DTBO 53（本机实测）. Keep the modem DSM carveout out of RAM.
   {"DRAM gap 0xC7CC0000", 0xC7CC0000, 0x05040000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"DRAM gap 0xCCF80000", 0xCCF80000, 0x07D80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"mpss_dsm_region@d4d00000", 0xD4D00000, 0x03300000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  // The same contiguous 6 GiB as the kernel DT. Omit the uncertain low bank and upper VM areas.
-  {"DRAM bank 1 high", 0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
-  {"DRAM bank 2", 0xA00000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // 本机适配：8 GiB 方案，按 live /memory 在 0x980000000 的实际分段划分。
+  {"DRAM bank 1 high", 0x8C0000000, 0x0C0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank 2", 0x980000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
 '''+original[end:]
         else:
             revised=''.join(line for line in original.splitlines(keepends=True) if 'VermeerBootMemoryDxe.inf' not in line)

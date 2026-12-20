@@ -5,6 +5,7 @@ from iphone import ROOT, SRC, IOS, TREE, require, digest, load as toml
 from bridge import REPORT, PRIVATE, atomic, save
 from verify_stock import HANDSET, STOCK, CACHE, VERSION, load
 from stock_inputs import PANEL
+import local_machine
 sys.path.insert(0,str(IOS/'scripts'))
 from unixnu.devicetree import read_fdt, registers
 UPSTREAM=SRC/'uefi-vermeer'
@@ -20,7 +21,8 @@ FDT=LAB/'vermeer-cn-firmware.dtb'
 HW=LAB/'vermeer-cn-hardware.dtb'
 PORT=ROOT/'ports/vermeer-v57ap'
 ASSETS=HANDSET/'board-assets'
-WINDOW=(0x8c0000000,0x180000000)
+# 本机适配：上游是 6 GiB 窗口；沿用旧 iOS 26 工程已实测的 8 GiB 方案。
+WINDOW=(local_machine.HIGH_WINDOW_BASE,local_machine.OWNED_MEMORY_SIZE)
 def sha(p):return digest(p.read_bytes())
 def path(n):return (path(n.parent) if n.parent else '')+('/'+n.name if n.name else '')
 def nodes(p):
@@ -79,9 +81,11 @@ def check():
     first=conflicts(alloc(original),reserved)
     require(len(first)==1 and first[0]['bytes']==0x3300000,'unexpected reference overlap')
     regions=alloc(staged)
-    require(regions=={'DXE Heap':(0xbab00000,0xd1c0000),'DRAM gap 0xC7CC0000':(0xc7cc0000,0x5040000),
-            'DRAM gap 0xCCF80000':(0xccf80000,0x7d80000),'DRAM bank 1 high':(0x8c0000000,0x140000000),
-            'DRAM bank 2':(0xa00000000,0x40000000)},'unexpected free regions')
+    # 本机适配：高位自由区间按 live /memory 的实际分段（0x980000000）划分，
+    # 合计 8 GiB。校验强度不变，只换成本机实际的分段边界。
+    expected={'DXE Heap':(0xbab00000,0xd1c0000),'DRAM gap 0xC7CC0000':(0xc7cc0000,0x5040000),
+              'DRAM gap 0xCCF80000':(0xccf80000,0x7d80000),**local_machine.UEFI_FREE_REGIONS}
+    require(regions==expected,'unexpected free regions')
     require(not conflicts(regions,reserved),'free RAM conflicts with reserved-memory')
     for name,r in regions.items():
         require(any(inside(r,b) for b in ram) and any(inside(r,b) for b in registers(live['/memory'])),'outside RAM '+name)
