@@ -123,17 +123,30 @@ jobs:
           done
           echo "PATH additions written to GITHUB_PATH"
 
-      - name: hdiutil and APFS probe
+      - name: hdiutil and APFS probe (day_make_data_seed pattern)
         run: |
           set +e
           work="$RUNNER_TEMP/apfs"
           rm -rf "$work"; mkdir -p "$work"
-          echo "===== create 64 MiB raw APFS image (UDTO) ====="
-          hdiutil create -size 64m -layout NONE -fs APFS -volname K70Probe -type UDTO "$work/seed.cdr" 2>&1 | tail -4
+          echo "===== 1. create a 64 MiB APFS image ====="
+          hdiutil create -size 64m -layout NONE -fs APFS -volname K70Probe -type UDTO "$work/seed.cdr" 2>&1 | tail -3
           echo "create exit=${PIPESTATUS[0]}"
           echo
-          echo "===== attach -plist ====="
-          if hdiutil attach -nobrowse -owners on -plist "$work/seed.cdr" > "$work/attached.plist" 2> "$work/attach.err"; then
+          echo "===== 2. grow it into a 1 GiB sparse raw file (truncate + write extents) ====="
+          python3 - "$work/seed.cdr" "$work/grow.raw" <<'PY2'
+          import sys
+          src, dst = sys.argv[1], sys.argv[2]
+          blob = open(src, 'rb').read()
+          with open(dst, 'wb') as f:
+              f.truncate(1024 * 1024 * 1024)
+              f.seek(0)
+              f.write(blob)
+          print('sparse file written: %d bytes logical, %d bytes payload' % (1024 * 1024 * 1024, len(blob)))
+          PY2
+          ls -l "$work/grow.raw"
+          echo
+          echo "===== 3. attach as CRawDiskImage, no mount ====="
+          if hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -nobrowse -plist "$work/grow.raw"                > "$work/attached.plist" 2> "$work/attach.err"; then
             python3 - "$work/attached.plist" <<'PY2'
           import plistlib, sys
           d = plistlib.loads(open(sys.argv[1], 'rb').read())
@@ -144,7 +157,7 @@ jobs:
             echo "attach FAILED:"; cat "$work/attach.err"
           fi
           echo
-          echo "===== resolve the APFS container of the attached image ====="
+          echo "===== 4. resolve the APFS container ====="
           container=$(python3 - "$work/attached.plist" <<'PY2'
           import plistlib, subprocess, sys
           d = plistlib.loads(open(sys.argv[1], 'rb').read())
@@ -154,13 +167,8 @@ jobs:
           if not whole:
               sys.exit('no whole-disk device')
           want = whole[0]
-          print('# whole disk:', want, file=sys.stderr)
-          out = subprocess.run(['diskutil', 'apfs', 'list', '-plist'],
-                               capture_output=True)
-          try:
-              listing = plistlib.loads(out.stdout)
-          except Exception as exc:
-              sys.exit('apfs list -plist failed: %r' % exc)
+          out = subprocess.run(['diskutil', 'apfs', 'list', '-plist'], capture_output=True)
+          listing = plistlib.loads(out.stdout)
           for c in listing.get('Containers', []):
               for s in c.get('PhysicalStores', []):
                   if str(s.get('DeviceIdentifier', '')).startswith(want):
@@ -171,31 +179,44 @@ jobs:
           )
           echo "container: ${container:-none}"
           echo
-          echo "===== resizeContainer 0 (grow to fill the image) ====="
+          echo "===== 5. diskutil apfs resizeContainer <container> 0 ====="
           if [ -n "$container" ]; then
             diskutil apfs resizeContainer "$container" 0 2>&1 | tail -6
             echo "resize exit=${PIPESTATUS[0]}"
+            echo
+            echo "===== 6. verify the container actually grew ====="
+            diskutil apfs list 2>&1 | grep -A3 -i "Container $container" | head -12
+            python3 - "$work/grow.raw" <<'PY2'
+          import sys
+          head = open(sys.argv[1], 'rb').read(4096)
+          print('APFS superblock magic at +32:', head[32:36])
+          PY2
           else
             echo "SKIP resize: container not resolved"
           fi
           echo
-          echo "===== detach what this step attached ====="
+          echo "===== 7. detach ====="
           python3 - "$work/attached.plist" <<'PY2'
           import plistlib, subprocess, sys
           d = plistlib.loads(open(sys.argv[1], 'rb').read())
-          seen = []
-          for e in d.get('system-entities', []):
-              dev = e.get('dev-entry', '')
-              if dev.startswith('/dev/disk') and 's' not in dev.rsplit('disk', 1)[-1]:
-                  seen.append(dev)
-          for dev in sorted(seen, reverse=True):
-              r = subprocess.run(['hdiutil', 'detach', dev, '-force'],
-                                 capture_output=True, text=True)
-              print('detach', dev, 'exit', r.returncode, r.stdout.strip()[:120])
+          devs = [e['dev-entry'] for e in d.get('system-entities', [])
+                  if e.get('dev-entry', '').startswith('/dev/disk')
+                  and 's' not in e['dev-entry'].rsplit('disk', 1)[-1]]
+          for dev in sorted(devs, reverse=True):
+              r = subprocess.run(['hdiutil', 'detach', dev, '-force'], capture_output=True, text=True)
+              print('detach', dev, 'exit', r.returncode, r.stdout.strip()[:100])
           PY2
           echo
           echo "===== final disk ====="
           df -h / | tail -1
+
+      - name: Verify llvm tools are reachable after the PATH addition
+        run: |
+          set +e
+          for t in llvm-objdump llvm-objcopy; do
+            printf '%-14s %s\n' "$t" "$(command -v "$t" 2>/dev/null || echo MISSING)"
+          done
+          command -v llvm-objdump >/dev/null && llvm-objdump --version 2>&1 | head -3
 
       - name: LZFSE dylib probe
         run: |
