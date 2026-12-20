@@ -103,6 +103,16 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
+      - name: Create the working directories the tools write into
+        run: |
+          set -euo pipefail
+          # Several upstream tools write into these without creating them:
+          #   target.py:42  reports/iphone-profile.json, logs/iphone-config.log
+          #   phone_inputs.py:14  cache/iphone18_3-24A446 (mkdir without parents)
+          #   validate.py:82  reports/build.json
+          mkdir -p logs reports cache build/dt build/reference
+          ls -d logs reports cache build
+
       - name: Install the host toolchain
         run: |
           set -euo pipefail
@@ -278,9 +288,6 @@ jobs:
         if: inputs.stop_after == 'inputs' || inputs.stop_after == 'validate'
         run: |
           set -euo pipefail
-          # tools/phone_inputs.py:14 does out.mkdir(exist_ok=True) without parents,
-          # so the cache/ directory itself has to exist first.
-          mkdir -p cache
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
           ls -l cache/iphone18_3-24A446/
 
