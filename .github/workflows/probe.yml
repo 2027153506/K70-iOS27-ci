@@ -229,6 +229,7 @@ jobs:
       - name: Write the probe report
         if: always()
         run: |
+          set +e
           mkdir -p probe-out
           {
             echo "# K70 iOS 27 — macOS runner probe"

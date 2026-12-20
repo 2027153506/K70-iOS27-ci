@@ -1,0 +1,59 @@
+{
+  "upstream": {
+    "dir": "upstream",
+    "url": "https://github.com/stakeswky/K70-iOS27.git",
+    "commit": "a5638f13278e16e54dbbbb11c6f7aba514a8cb6e"
+  },
+  "dependencies": [
+    {
+      "dir": "src/UniXNU",
+      "url": "https://github.com/UniXNU/UniXNU.git",
+      "commit": "95ad78129203442c3c14c02336303adbddf8d0a3"
+    },
+    {
+      "dir": "src/UniXNU-ios",
+      "url": "https://github.com/Mrioosts/UniXNU.git",
+      "commit": "70fdf142c8a435ce7bd01a0d67b6a33bc8cb7276"
+    },
+    {
+      "dir": "src/UniXNU-fuxi",
+      "url": "https://github.com/Mrioosts/UniXNU-fuxi.git",
+      "commit": "fb51eeeb4ab31a9861b2fe5ee432de9ffa4c785b"
+    },
+    {
+      "dir": "src/UniXNU-sm8550-common",
+      "url": "https://github.com/UniXNU/UniXNU-sm8550-common.git",
+      "commit": "a9f45dc60c035084b95463781538380f4c3606c9"
+    },
+    {
+      "dir": "src/UniXNU-vermeer",
+      "url": "https://github.com/qusno1/UniXNU-vermeer.git",
+      "commit": "54e34f6fd3b12170ff8001e179c6b05048b6d0d9"
+    },
+    {
+      "dir": "src/uefi-vermeer",
+      "url": "https://github.com/qusno1/uefi-vermeer.git",
+      "commit": "1942071ab62043de5801b6515f94d9e1f22c52dc"
+    },
+    {
+      "dir": "src/vermeer-macos-reference",
+      "url": "https://github.com/yalei16/UniXNU-vermeer.git",
+      "commit": "c485fd40a7a14fdce38b803fb165e7a1cdaf8477"
+    },
+    {
+      "dir": "src/ios-vermeer-lab",
+      "url": "https://github.com/xyyyds0106/ios-vermeer-lab.git",
+      "commit": "d1dcb06ff1d8fa57acc54051ae87d31c97e771db"
+    },
+    {
+      "dir": "src/goodix-vermeer",
+      "url": "https://github.com/Air-Alex/kernel_xiaomi_sm8550-modules.git",
+      "commit": "d92dbc093c08af885d8a808a170a715c1c024312"
+    },
+    {
+      "dir": "src/lineage-vermeer-modules",
+      "url": "https://github.com/LineageOS/android_kernel_xiaomi_sm8550-modules.git",
+      "commit": "92a9fde479d3262da080cfd28bab0775b0da500a"
+    }
+  ]
+}
