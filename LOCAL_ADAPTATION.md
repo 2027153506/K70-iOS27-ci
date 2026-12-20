@@ -114,3 +114,34 @@ Data 容量尚未定值：本机 unixnu 只有 32.0000 GiB，根容器与日志�
 - 已验证的只有：6 个文件语法正确；`local_machine.py` 的报错路径按设计触发。
 - 路线 A 的 `phone-baseline.json` 尚未生成（需要从旧工程备份导出）。
 - 路线 B 的三个 OTA 常量未取得。
+
+
+---
+
+## 审核 J 的纠正：excluded/outside 机制在本 DarwinBoot 下是空转
+
+`target.py` 把 `driver/drivers` 链到 `src/UniXNU`，所以编入 day FD 的是 DarwinBoot `3c75734`。
+它**不含** `AllocateSpan`、`window-auto`，也**不读** `/chosen/darwinboot-memory-excluded`、
+`darwinboot-memory-outside`、`darwinboot-loader-inputs`——这些只存在于 `src/UniXNU-ios` 的 `59fcf5d`。
+
+因此本适配里：
+
+| 项 | 真实状态 |
+| --- | --- |
+| `owned_memory_excluded_ranges` / `owned_memory_outside_ranges` / `loader_inputs` | 保留但**无消费者**，仅为将来换 DarwinBoot 预留 |
+| `window-auto=0` | **no-op** |
+| 旧 iOS 26 的 8 GiB 验收结论 | **不可搬**（它用的是带 span 分配器的 DarwinBoot + 两个 XNU 补丁） |
+
+**仍然有效**的是按 live `/memory` 在 `0x980000000` 的实际分段重划 UEFI 自由区间：
+它让 `vermeer_map.check()` 的逐区间包含判定成立，且两段物理相邻、
+EDK2 `AllocatePages` 可跨相邻空闲描述符整块分配。
+
+**这必须用真实分配器离线验证**（连续 / 分段 / 内部保留 / 边界不足四种情形），
+不得沿用旧 FD 的验收结论。相邻不等于可整块分配。
+
+### 尚未接入构建的 DTS 补丁
+
+`local-patches/dts-8gib-window.patch` 已验证 `git apply --check` 通过，
+但 `vermeer_board.py` 直接编译 `ports/vermeer-v57ap/vermeer-cn.dts`（include `vermeer.dts`），
+**没有步骤应用这个补丁**。需要在独立暂存目录准备固定版 DTS、应用补丁、校验摘要，
+并显式传入正确的 include 目录，再读最终 HW DTB 与 payload ADT 核实。
