@@ -408,11 +408,26 @@ jobs:
         run: |
           set +e
           mkdir -p rebuild-out
-          K="build/iphone-config/out/vermeer/$PHONE/vermeer/kernel"
-          if [ -f "$K/kernel.macho" ]; then
-            cp "$K/kernel.macho" rebuild-out/kernel.macho
-            cp "$K/kernel.json" rebuild-out/kernel.json
-            echo "collected kernel"
+          # 每个阶段的产物都要归档，否则拆分后下一阶段拿不到、白编一遍。
+          collect_kernel () {   # $1 = 源目录  $2 = 归档前缀
+            if [ -f "$1/kernel.macho" ]; then
+              cp "$1/kernel.macho" "rebuild-out/$2-kernel.macho"
+              cp "$1/kernel.json" "rebuild-out/$2-kernel.json"
+              echo "collected $2 kernel"
+            else
+              echo "MISSING $2 kernel at $1"
+            fi
+          }
+          collect_kernel "build/iphone-config/out/vermeer/$PHONE/vermeer/kernel" v57ap-native
+          collect_kernel "build/vermeer-v57ap/xnu/out/vermeer/$PHONE/vermeer/kernel" diagnostic
+          CLT="build/iphone-release-clt/build/xnu/fileset-reference"
+          if [ -f "$CLT/mach.release.bcm2837.unstripped.noctf" ]; then
+            cp "$CLT/mach.release.bcm2837.unstripped.noctf" rebuild-out/clt-reference.macho
+            cp "$CLT/mach.release.bcm2837.unstripped.noctf.json" rebuild-out/clt-reference.json 2>/dev/null || true
+            cp build/iphone-release-clt/toolchain.json rebuild-out/clt-toolchain.json 2>/dev/null || true
+            echo "collected CLT LTO reference"
+          else
+            echo "MISSING CLT LTO reference at $CLT"
           fi
           for f in logs/k70-preflight.log build/dt/vermeer.dtb \
                    build/reference/vermeer-menu-only.reference.img \

@@ -1,0 +1,291 @@
+name: k70-ios27-adapt-board
+
+# 在 adapt-3180 上跑本机适配的板级/固件链：
+#   ci-inputs 就位 -> fdtoverlay 重新合并 -> vermeer_board -> vermeer_firmware -> day_build_uefi
+#
+# 需要参考构建产物（iphone.py native 建出的 TREE），所以前段照跑 main 的参考链。
+# 阶段门可停在任意一步，避免每次小改都重编。
+#
+# 不含设备私有材料：ci-inputs/ 只带已核过无身份数据的设备树、报告与元数据，
+# 12 个厂商固件二进制留在本机，inputs() 改为核对主机侧已验证记录。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to build (the adaptation code lives on adapt-3180)
+        default: adapt-3180
+        type: string
+      stop_after:
+        description: Stop after this stage
+        type: choice
+        options:
+          - deps
+          - toolchain
+          - reference
+          - iphone
+          - merge
+          - board
+          - firmware
+          - day_uefi
+        default: day_uefi
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  REF_OS: ipados-27.0.1-24A446
+  PHONE: ios-27.0.1-24A446-v57ap
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  board:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Clone the 10 pinned dependencies into src/
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          for d in lock['dependencies']:
+              print(d['dir'].split('/')[-1], d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            echo "=== $dir $sha"
+            target="src/$dir"
+            if [ ! -d "$target/.git" ]; then
+              git clone --no-checkout --filter=blob:none "$url" "$target"
+            fi
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "  fetch attempt $attempt failed; retry in $((attempt*5))s"
+              sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+            subok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" submodule update -q --init --recursive --depth 1; then subok=1; break; fi
+              echo "  submodule attempt $attempt failed; retry in $((attempt*5))s"
+              sleep $((attempt*5))
+            done
+            test "$subok" = 1 || { echo "submodules failed: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/deps.tsv"
+
+      - name: Verify ci-inputs is strictly UTF-8
+        run: |
+          set -euo pipefail
+          # A Windows checkout writes these with the platform default encoding,
+          # which put a 0xca byte into stock-verification.json and would make
+          # every later step die on UnicodeDecodeError.
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          bad = 0
+          for f in sorted(Path('ci-inputs').rglob('*.json')):
+              try:
+                  f.read_bytes().decode('utf-8')
+              except UnicodeDecodeError as exc:
+                  print('NOT UTF-8:', f.as_posix(), 'offset', exc.start)
+                  bad += 1
+          print('ci-inputs json checked, bad =', bad)
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Create the working directories
+        run: |
+          set -euo pipefail
+          mkdir -p logs reports cache build/dt build/reference
+          mkdir -p build/vermeer-v57ap build/iphone-config
+          df -h / | tail -1
+
+      - name: Install the host toolchain
+        if: contains(fromJSON('["toolchain","reference","iphone","merge","board","firmware","day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          brew install llvm@22 lld@22 mtools dtc make
+          python3 -m venv tools/env
+          # bin/host puts tools/env/bin ahead of /usr/bin; macOS ships GNU Make
+          # 3.81, which does not understand EDK2's grouped target `&:` and can run
+          # the antlr/dlg recipe twice concurrently, corrupting VfrLexer.cpp.
+          printf '#!/bin/sh\nexec /opt/homebrew/opt/make/bin/gmake "$@"\n' > tools/env/bin/make
+          chmod +x tools/env/bin/make
+          ./bin/host sh -c 'command -v make; make --version | head -1'
+          ./bin/host python -m pip install --upgrade pip
+          ./bin/host python -m pip install -r tools/usb-requirements.txt
+          ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
+
+      - name: Build the reference inputs and validate
+        if: contains(fromJSON('["reference","iphone","merge","board","firmware","day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          edk="$PWD/src/uefi-vermeer/Mu_Basecore"
+          ./bin/host python src/UniXNU/unixnu release --no-deps --check \
+            -D src/UniXNU-vermeer --os "$REF_OS" \
+            --uefi src/uefi-vermeer --edk2 "$edk" \
+            --local-module "refer:edk2=$edk" \
+            > logs/k70-preflight.log 2>&1
+          tail -1 logs/k70-preflight.log
+          tail -1 logs/k70-preflight.log | grep -q '78 patches'
+          VFR=src/uefi-vermeer/Mu_Basecore/BaseTools/Source/C/VfrCompile
+          rc=1
+          for attempt in 1 2 3; do
+            echo "===== base-build attempt $attempt ====="
+            ./bin/base-build > "$RUNNER_TEMP/base-build.log" 2>&1 && rc=0
+            tail -20 "$RUNNER_TEMP/base-build.log"
+            [ "$rc" = 0 ] && break
+            rm -f "$VFR"/VfrLexer.cpp "$VFR"/VfrLexer.h "$VFR"/VfrParser.dlg \
+                  "$VFR"/VfrSyntax.cpp "$VFR"/EfiVfrParser.cpp "$VFR"/EfiVfrParser.h \
+                  "$VFR"/VfrTokens.h "$VFR"/*.o
+          done
+          cp "$RUNNER_TEMP/base-build.log" base-build.log 2>/dev/null || true
+          test "$rc" = 0 || { echo "FAILED: base-build"; exit 1; }
+          ./bin/source-build 2>&1 | tail -20
+          mkdir -p build/dt build/reference
+          dtc -I dts -O dtb -i src/UniXNU-sm8550-common/dts \
+            -o build/dt/vermeer.dtb src/UniXNU-vermeer/dts/vermeer.dts
+          ./bin/host python - <<'PY'
+          import sys
+          from pathlib import Path
+          from types import SimpleNamespace
+          ROOT = Path.cwd()
+          sys.path.insert(0, str(ROOT / 'src/UniXNU/scripts'))
+          from unixnu import bootimg
+          uefi = ROOT / 'src/uefi-vermeer'
+          fd = uefi / 'Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
+          stock = ROOT / 'src/UniXNU-vermeer/firmware/dtb/vermeer.dtb'
+          ctx = SimpleNamespace(board={'firmware': {'config': 'vermeer'}},
+                                tree=ROOT / 'src/UniXNU/out/vermeer/ipados-27.0.1-24A446/vermeer',
+                                work=ROOT / 'build/reference')
+          bootimg.build(ctx, uefi, fd, stock, ramdisk=None,
+                        output=ROOT / 'build/reference/vermeer-menu-only.reference.img')
+          PY
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
+          ./bin/host python tools/target.py 2>&1 | tail -10
+          ./bin/host python tools/validate.py 2>&1 | tail -10
+
+      - name: Build the v57ap native kernel
+        if: contains(fromJSON('["iphone","merge","board","firmware","day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          ./bin/iphone-build native 2>&1 | tail -30
+          ls -l "build/iphone-config/out/vermeer/$PHONE/vermeer/kernel/"
+
+      - name: Stage ci-inputs and re-merge with fdtoverlay
+        if: contains(fromJSON('["merge","board","firmware","day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          # ci-inputs/merged.dtb came from this project's own overlay applier, whose
+          # phandle renumbering differs from fdtoverlay's, so inputs()'s r1==r2
+          # failed on six nodes. Regenerate with the real tool and refuse if the
+          # assertion still does not hold.
+          ./bin/host python tools/local_merge_dtb.py "$PWD" 2>&1 | tail -30
+          mkdir -p private/android/stock private/android/board-assets cache/stock-vermeer/RawFiles
+          cp ci-inputs/live.dtb private/android/live.dtb
+          cp ci-inputs/stock/merged.dtb private/android/stock/merged.dtb
+          cp ci-inputs/readback.json private/android/readback.json
+          cp ci-inputs/board-assets/capture.json private/android/board-assets/capture.json
+          cp ci-inputs/board-assets/host-verified.json private/android/board-assets/host-verified.json
+          cp ci-inputs/stock-verification.json reports/stock-verification.json
+          cp ci-inputs/stock-components.json reports/stock-components.json
+          cp ci-inputs/RawFiles/* cache/stock-vermeer/RawFiles/
+          echo "--- staged ---"
+          find private cache/stock-vermeer -type f | sort
+
+      - name: Build the board DTBs
+        if: contains(fromJSON('["board","firmware","day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/vermeer_board.py 2>&1 | tail -30
+          echo "--- vermeer-board.json ---"
+          cat reports/vermeer-board.json
+          python3 - <<'PY'
+          import json, sys
+          r = json.load(open('reports/vermeer-board.json', encoding='utf-8'))
+          checks = {
+              'dtb_index == 2': r.get('dtb_index') == 2,
+              'dtbo_index == 53': r.get('dtbo_index') == 53,
+              'ram_window == ["0x8c0000000", "0x180000000"]':
+                  r.get('ram_window') == ['0x8c0000000', '0x180000000'],
+              'allow_boot is false': r.get('allow_boot') is False,
+          }
+          for k, v in checks.items():
+              print(('OK   ' if v else 'FAIL '), k)
+          sys.exit(0 if all(checks.values()) else 1)
+          PY
+
+      - name: Build the base UEFI firmware
+        if: contains(fromJSON('["firmware","day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/vermeer_firmware.py 2>&1 | tail -40
+          echo "--- vermeer-uefi-memory.json ---"
+          cat reports/vermeer-uefi-memory.json
+          echo "--- vermeer-firmware.json ---"
+          cat reports/vermeer-firmware.json
+
+      - name: Build the day UEFI firmware
+        if: contains(fromJSON('["day_uefi"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          ./bin/host python tools/day_build_uefi.py 2>&1 | tail -40
+          echo "--- day-uefi-build.json ---"
+          cat reports/day-uefi-build.json
+
+      - name: Collect the board and firmware reports
+        if: always()
+        run: |
+          set +e
+          mkdir -p board-out
+          for f in reports/vermeer-board.json reports/vermeer-uefi-memory.json \
+                   reports/vermeer-firmware.json reports/day-uefi-build.json \
+                   ci-inputs/stock/merge-report.json ci-inputs/stock/merged.dtb; do
+            if [ -f "$f" ]; then
+              cp "$f" "board-out/$(echo "$f" | tr '/' '_')"
+              echo "collected $f"
+            else
+              echo "MISSING $f"
+            fi
+          done
+          {
+            echo "# adapt-3180 board and firmware"
+            echo
+            echo "run: ${{ github.run_id }} attempt ${{ github.run_attempt }}"
+            echo "ref: ${{ inputs.ref }}  stop_after: ${{ inputs.stop_after }}"
+            echo "date: $(date -u +%FT%TZ)"
+            echo
+            echo "## reports"
+            echo '```'
+            ls -l board-out/ 2>/dev/null
+            echo '```'
+            echo
+            echo "## disk"
+            echo '```'
+            df -h / | tail -1
+            echo '```'
+          } > board-out/REPORT.md
+          cat board-out/REPORT.md
+
+      - name: Upload the board and firmware reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-adapt-board
+          path: board-out/
+          retention-days: 14
