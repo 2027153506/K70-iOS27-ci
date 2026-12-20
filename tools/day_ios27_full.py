@@ -48,7 +48,6 @@ DAY_EFI_ROOT = LAB / 'day-bringup/uefi/firmware'
 DAY_FD = DAY_EFI_ROOT / 'Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
 DAY_UEFI_REPORT = REPORT / 'day-uefi-build.json'
 
-import local_machine as _lm
 # 本机适配：沿用旧 iOS 26 工程已实测的 8 GiB 方案（交接.md + build-early10.py）。
 OWNED_MEMORY_SIZE = _lm.OWNED_MEMORY_SIZE
 SYNTHETIC_CHIP_ID = '4b37305635374150'  # Non-zero synthetic 64-bit platform seed for AKS wrapping
@@ -124,7 +123,6 @@ IOS27_BASE_ARGS = (
     'vermeer_usb=1',
     # 本机适配：DarwinBoot 需要 window-auto=0 才能落在实测高位 span，
     # memory-outside=1 让内核采用低 2 GiB 之外的已保留段（与旧工程一致）。
-    *_lm.EXTRA_KERNEL_ARGS,
 )
 
 VARIANTS = {
@@ -521,11 +519,6 @@ def assemble_ios27_adt(owned_memory_size=OWNED_MEMORY_SIZE):
     cfg['payload']['adt']['owned_memory_size'] = hex(owned_memory_size)
     cfg['payload']['adt']['packed_data_ramdisk'] = True
     cfg['payload']['adt']['persistent_data'] = True
-    # 本机适配：excluded / outside 表，DarwinBoot 据此走 AllocateSpan + window-auto。
-    cfg['payload']['adt']['owned_memory_excluded_ranges'] = _lm.ADT_EXCLUDED_RANGES
-    cfg['payload']['adt']['owned_memory_outside_ranges'] = _lm.ADT_OUTSIDE_RANGES
-    cfg['payload']['adt']['owned_memory_outside_reserved'] = list(_lm.ADT_OUTSIDE_RESERVED)
-    cfg['payload']['adt']['loader_inputs'] = _lm.ADT_LOADER_INPUTS
     cfg['payload']['text_fixups'] = list(V57AP_TEXT_FIXUPS)
 
     # /defaults

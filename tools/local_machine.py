@@ -47,10 +47,51 @@ LOG_WINDOW_BLOCKS = 8_192
 DATA_REGION_FIRST_REL_BLOCK = ROOT_CONTAINER_BLOCKS
 DATA_REGION_BLOCKS = LOG_WINDOW_REL_BLOCK - ROOT_CONTAINER_BLOCKS   # 4,684,288 = 17.8691 GiB
 
-# ---------------------------------------------------------------- 待定项
-# 24A446 根卷的实际字节数未知（上游只断言 size < 14 GiB）。
-# 在拿到 build/iphone-volumes/verified/OS.raw 之前，Data 容量不能定值。
-DATA_GIB = None
+# ---------------------------------------------------------------- Data 容量（driver 真实公式）
+# NativeUfs.cpp:1491-1499 的拒绝条件：
+#   partition - windowBlocks - reserve >= imageBlocks + 1024
+# PersistOverlay.h:45-46 的窗口块数：
+#   windowBlocks(pages) = 1 + ceil(pages / 32768) + pages
+# NativeRamBlock.cpp:218 的页数：pages = logicalDataBytes / 4096
+#
+# imageBlocks 来自 SHNGROOT v2 清单的 imageBytes。24A446 的值已由
+# tools/root_medium.py:planned_rows() 的布局 + fuxi 仓库里签名的 manifest.header.bin
+# 算出，并由 CI 的 verify_volumes 实测逐字节复核：
+ROOT_IMAGE_BYTES_24A446 = 16_633_561_088          # 15.4912 GiB
+ROOT_IMAGE_BLOCKS_24A446 = ROOT_IMAGE_BYTES_24A446 // 4096   # 4,060,928
+# log-reserve 启动参数，默认 1024 MiB（NativeUfs.cpp:1456-1462，256 块/MiB）
+LOG_RESERVE_BLOCKS = 1024 * 256                    # 262,144
+# 根卷后固定 1024 块（NativeUfs.cpp:1497）
+ROOT_TAIL_BLOCKS = 1024
+BITMAP_BITS_PER_BLOCK = 8 * 4096                   # PersistOverlay.h: kBlock=4096
+
+# 本机 unixnu 分区块数（实时 GPT 实测）
+PARTITION_BLOCKS = UNIXNU_BLOCKS                   # 8,388,608
+
+
+def window_blocks(logical_bytes):
+    """PersistOverlay.h:45-46 —— 1 个头块 + 位图块 + 数据页。"""
+    pages = logical_bytes // 4096
+    bitmap = (pages + BITMAP_BITS_PER_BLOCK - 1) // BITMAP_BITS_PER_BLOCK
+    return 1 + bitmap + pages
+
+
+def data_capacity_blocks():
+    """NativeUfs.cpp:1497 允许的最大 windowBlocks。"""
+    return PARTITION_BLOCKS - LOG_RESERVE_BLOCKS - ROOT_IMAGE_BLOCKS_24A446 - ROOT_TAIL_BLOCKS
+
+
+def data_capacity_bytes():
+    """满足 driver 约束的最大逻辑 Data 容量。"""
+    cap = data_capacity_blocks()
+    pages = cap - 1
+    while window_blocks(pages * 4096) > cap:
+        pages -= 1
+    return pages * 4096
+
+
+# --gib 是 int，只能取整 GiB。15 GiB 在上限内（上限约 15.50 GiB），16 GiB 超限必被拦。
+DATA_GIB = 15
 
 # 318.0 的官方 OTA 尚未取得（update.miui.com 查询接口 6 种参数组合均返回空；
 # 手机端 updater 的 shared_prefs 也是空的）。
@@ -75,14 +116,25 @@ def require_verified_blocks():
 
 
 def data_capacity_gib():
-    """在 24A446 根卷实际大小确定后返回 Data 种子的可用 GiB 上限（向下取整）。"""
-    if DATA_GIB is not None:
-        return DATA_GIB
-    raise SystemExit(
-        'Data 容量尚未定值：本机 unixnu 只有 %.4f GiB，根容器与日志窗口之间可用 %.4f GiB。'
-        '必须先确定 24A446 根卷实际占用（build/iphone-volumes/verified/OS.raw），'
-        '再按 driver 预留与元数据留余量后定值。'
-        % (UNIXNU_BYTES / 2 ** 30, DATA_REGION_BLOCKS * 4096 / 2 ** 30))
+    """本机 Data 种子的逻辑容量（GiB，整数）。"""
+    if DATA_GIB is None:
+        raise SystemExit('DATA_GIB 未定值')
+    return DATA_GIB
+
+
+def require_data_fits(logical_bytes):
+    """按 NativeUfs.cpp 的真实公式校验，不放行任何 driver 会拒绝的容量。"""
+    need = window_blocks(logical_bytes)
+    cap = data_capacity_blocks()
+    if need > cap:
+        raise SystemExit(
+            'Data 种子 %d 字节（%.4f GiB）需要 windowBlocks=%d，'
+            '本机 unixnu 在 driver 约束下只允许 %d 块'
+            '（partition %d - log-reserve %d - imageBlocks %d - 根后 %d）。'
+            '超出 %d 块 = %.4f GiB，NativeUfs.cpp:1497 会返回 overlaps the root image。'
+            % (logical_bytes, logical_bytes / 2 ** 30, need, cap,
+               PARTITION_BLOCKS, LOG_RESERVE_BLOCKS, ROOT_IMAGE_BLOCKS_24A446,
+               ROOT_TAIL_BLOCKS, need - cap, (need - cap) * 4096 / 2 ** 30))
 
 
 # ---------------------------------------------------------------- 板级索引（手机实测）
@@ -91,25 +143,27 @@ def data_capacity_gib():
 DTB_IDX = 2
 DTBO_IDX = 53
 
-# ---------------------------------------------------------------- 高位内存（8 GiB 方案）
-# 沿用旧 iOS 26 工程已实测成功的参数（交接.md + work/boot-pipeline/build-early10.py）。
+# ---------------------------------------------------------------- 高位内存（day 默认 4 GiB 基线）
+# 回退到上游 day 默认：窗口 6 GiB、owned 4 GiB，留 2 GiB 余量。
+#
+# 之前按旧 iOS 26 工程的 8 GiB 方案改过，已撤回。原因：day FD 编入的是
+# src/UniXNU 的 DarwinBoot 3c75734，它没有 AllocateSpan / window-auto，也不读
+# /chosen/darwinboot-memory-excluded、darwinboot-memory-outside、
+# darwinboot-loader-inputs。那套 excluded/outside 表在本路径下是空转，
+# 而 DarwinBoot.c:526 按 BLOCK_SIZE=2 MiB 对齐并叠加 Kernel->Base & 0x1fffff，
+# 加上 DXE 启动期的高位分配，申请与可用区间等大（0 余量）会必触发 NO WINDOW。
+#
 # 本机 live /memory 在 0x980000000 处分段：3 GiB + 6 GiB；/proc/iomem 报告 9 GiB 连续。
 HIGH_WINDOW_BASE = 0x8c0000000
-# 8 GiB owned 窗口，落在 [0x8C0000000, 0xAC0000000)，在 9 GiB 连续 RAM 之内。
-OWNED_MEMORY_SIZE = 0x200000000
-# UEFI 自由区间必须按 live /memory 的实际分段划分，否则 vermeer_map.check() 的
-# any(inside(r, b) for b in registers(live['/memory'])) 会因跨越 0x980000000 而失败。
+HIGH_WINDOW_SIZE = 0x180000000     # 6 GiB，与上游 day 默认一致
+OWNED_MEMORY_SIZE = 0x100000000    # 4 GiB，与上游 day 默认一致，留 2 GiB 余量
+# UEFI 自由区间按 live /memory 的实际分段划分，合计 6 GiB。
+# 若不按 0x980000000 分段，vermeer_map.check() 的
+# any(inside(r, b) for b in registers(live['/memory'])) 会因跨越分段边界而失败。
 UEFI_FREE_REGIONS = {
     'DRAM bank 1 high': (0x8c0000000, 0xc0000000),   # [0x8C0000000, 0x980000000) 3 GiB
-    'DRAM bank 2': (0x980000000, 0x140000000),       # [0x980000000, 0xAC0000000) 5 GiB
+    'DRAM bank 2': (0x980000000, 0xc0000000),        # [0x980000000, 0xB00000000) 3 GiB
 }
-ADT_EXCLUDED_RANGES = 64
-ADT_OUTSIDE_RANGES = 64
-ADT_OUTSIDE_RESERVED = ['0xB8000000:0x2B00000']
-ADT_LOADER_INPUTS = True
-# DarwinBoot 在 excluded 表存在时走 AllocateSpan + window-auto；本机需要 window-auto=0
-# 才能落在实测高位 span 上（与旧工程一致）。
-EXTRA_KERNEL_ARGS = ('window-auto=0', 'memory-outside=1')
 
 # ---------------------------------------------------------------- 触控（第三方 ROM 的 patch 固件）
 # IC 身份由固件头独立确认：goodix_firmware_vermeer.bin offset 8 = "BERLIN"、
@@ -120,9 +174,3 @@ TOUCH_PATCH_PID = 'GEST'
 TOUCH_PATCH_VID = '00010104'
 TOUCH_CONFIG_ID = '653a5610'
 TOUCH_PANEL = 'mdss_dsi_n11_42_02_0a_dsc_cmd'
-
-# ---------------------------------------------------------------- 板级 DTS 暂存
-# tools/local_dts.py 把固定版 src/UniXNU-vermeer/dts/vermeer.dts 复制到这里、
-# 应用 local-patches/dts-8gib-window.patch 并校验；vermeer_board.py 把
-# <DTS_STAGE_DIR>/dts 排在 BOARD/'dts' 之前传给 dtc。源树不动。
-DTS_STAGE_DIR = 'build/local-dts'

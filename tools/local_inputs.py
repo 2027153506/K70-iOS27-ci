@@ -387,7 +387,7 @@ def main():
     (stock / 'merged.dtb').write_bytes(merged)
     merged_sha = sha(merged)
     (stock / 'merge.json').write_text(json.dumps(
-        [sha(bases[dtb_idx]), sha(ovs[dtbo_idx]), merged_sha]) + '\n')
+        [sha(bases[dtb_idx]), sha(ovs[dtbo_idx]), merged_sha]) + '\n', encoding='utf-8')
 
     # ---------- 5. live.dtb 与硬件参数交叉核对 ----------
     handset = out_priv / 'android'
@@ -405,14 +405,14 @@ def main():
     (handset / 'readback.json').write_text(json.dumps(
         {'fdt': live_sha, 'dtb_idx': dtb_idx, 'dtbo_idx': dtbo_idx,
          'build': VERSION, 'active_slot': ACTIVE_SLOT,
-         'route': 'local-extract', 'readback': readback_text}, indent=2) + '\n')
+         'route': 'local-extract', 'readback': readback_text}, indent=2) + '\n', encoding='utf-8')
 
     # verify_stock.local_copies() 的手机端哈希基线。
     (folder / 'phone-baseline.json').write_text(json.dumps(
         {'os': VERSION, 'active_slot': ACTIVE_SLOT, 'route': 'local-extract',
          'captured': props['ro.build.version.incremental'],
          'images': {k: {'bytes': v['bytes'], 'sha256': v['sha256']}
-                    for k, v in images.items()}}, indent=2, ensure_ascii=False) + '\n')
+                    for k, v in images.items()}}, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
     L = Fdt((handset / 'live.dtb').read_bytes()).nodes()
     S = Fdt(merged).nodes()
@@ -538,7 +538,7 @@ def main():
         save_gpt[disk] = {'entries': d.get('partitions', {}),
                           'matched_gpt_copies': True,
                           'logical_block_bytes': UNIT}
-    (folder / 'gpt.json').write_text(json.dumps(save_gpt, indent=2) + '\n')
+    (folder / 'gpt.json').write_text(json.dumps(save_gpt, indent=2) + '\n', encoding='utf-8')
 
     # ---------- 8. 上游形状的报告 ----------
     (root / 'reports').mkdir(exist_ok=True)
@@ -546,7 +546,7 @@ def main():
         {'uefi': {'bytes': (backup / f'uefi_{ACTIVE_SLOT}.img').stat().st_size,
                   'sha256': sha(backup / f'uefi_{ACTIVE_SLOT}.img'),
                   'segments': segments, 'files': files_report},
-         'route': 'local-extract'}, indent=2) + '\n')
+         'route': 'local-extract'}, indent=2) + '\n', encoding='utf-8')
     (root / 'reports' / 'stock-verification.json').write_text(json.dumps(
         {'build': VERSION,
          'route': 'local-extract',
@@ -569,7 +569,7 @@ def main():
              '14 个分区与 OTA 签名范围的逐项比对（tools/verify_stock.py:verify_copies）',
              'vendor otacerts.zip 的厂商证书指纹',
              'AOSP update_metadata.proto 的 schema 摘要',
-         ]}, indent=2, ensure_ascii=False) + '\n')
+         ]}, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
     summary = {
         'route': 'local-extract',
@@ -586,7 +586,7 @@ def main():
         'checks': v.checks,
     }
     (root / 'reports' / 'local-input-verification.json').write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False) + '\n')
+        json.dumps(summary, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
     print(f'PASS {len(v.checks)} 项核验全部通过')
     print(f'     14 分区 / {len(files_report)} uefi 文件 / {len(inputs_report)} 板级固件 / '

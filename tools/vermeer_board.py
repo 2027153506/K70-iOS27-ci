@@ -34,20 +34,10 @@ def firmware_input(live,stock):
         require(set(result['/chosen'].properties)=={'phandle'},'unexpected boot arguments, initrd or seed')
         atomic(FDT,dtb.read_bytes())
 def hardware_tree(live,stock):
-    # 本机适配：暂存的 8 GiB DTS 必须排在 BOARD/'dts' 之前，dtc 的 include 才会
-    # 解析到它而不是源树的 6 GiB 版本。暂存由 tools/local_dts.py 生成，
-    # 它复制固定版源文件、应用 local-patches/dts-8gib-window.patch 并校验摘要，
-    # 不改动源树。暂存缺失或不通过校验时本步必须失败，而不是悄悄用 6 GiB 版本。
-    import local_machine as _lm
-    stage=ROOT/_lm.DTS_STAGE_DIR/'dts'
-    staged=stage/'vermeer.dts'
-    require(staged.is_file(),'missing staged 8 GiB DTS; run tools/local_dts.py first')
-    staged_text=staged.read_text(encoding='utf-8')
-    require('<0x08 0xc0000000 0x02 0x00000000>' in staged_text,
-            'staged DTS does not carry the 8 GiB window declaration')
-    require('<0x08 0xc0000000 0x01 0x80000000>' not in staged_text,
-            'staged DTS still carries the 6 GiB declaration')
-    subprocess.run(['dtc','-I','dts','-O','dtb','-i',stage,'-i',BOARD/'dts','-i',SRC/'UniXNU-sm8550-common/dts',
+    # 上游固定 vermeer-cn.dts 直接编译，窗口 6 GiB 与上游 day 默认一致。
+    # 之前为 8 GiB 加的暂存 DTS 已撤回：day FD 的 DarwinBoot 3c75734 没有 span
+    # 分配器，8 GiB 申请与可用区间等大会 0 余量必触发 NO WINDOW。
+    subprocess.run(['dtc','-I','dts','-O','dtb','-i',BOARD/'dts','-i',SRC/'UniXNU-sm8550-common/dts',
                    '-i',PORT.parent/'vermeer-v57ap-input','-o',HW,PORT/'vermeer-cn.dts'],check=True)
     hw=nodes(HW)
     require(registers(hw['/memory@8c0000000'])==[WINDOW],'XNU memory')
@@ -114,7 +104,10 @@ def main():
     firmware_input(live,stock)
     hw,reg=hardware_tree(live,stock)
     info=touch(live,stock,hw,assets)
-    report=dict(version=VERSION,dtb_index=2,dtbo_index=54,live_sha256=sha(HANDSET/'live.dtb'),
+    # 本机适配：上游硬编码 (2, 54)；本机 bootloader 实际选中 (2, 53)。
+    import local_machine as _lm
+    report=dict(version=VERSION,dtb_index=_lm.DTB_IDX,dtbo_index=_lm.DTBO_IDX,
+        live_sha256=sha(HANDSET/'live.dtb'),
         firmware_dtb_sha256=sha(FDT),xnu_dtb_sha256=sha(HW),firmware_nodes=len(stock),
         live_properties_included=APPROVED,chosen_properties=['phandle'],cpu_mpidrs=[hex(i<<8) for i in range(8)],
         ram_window=spans([WINDOW])[0],peripherals=reg,psci='smc',touch=info,display=vendor[PANEL],

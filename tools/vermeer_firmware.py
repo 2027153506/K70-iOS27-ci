@@ -28,9 +28,9 @@ def stage():
   {"DRAM gap 0xC7CC0000", 0xC7CC0000, 0x05040000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"DRAM gap 0xCCF80000", 0xCCF80000, 0x07D80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"mpss_dsm_region@d4d00000", 0xD4D00000, 0x03300000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  // 本机适配：8 GiB 方案，按 live /memory 在 0x980000000 的实际分段划分。
+  // 本机适配：合计 6 GiB，按 live /memory 在 0x980000000 的实际分段划分（与 local_machine.UEFI_FREE_REGIONS 一致）。
   {"DRAM bank 1 high", 0x8C0000000, 0x0C0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
-  {"DRAM bank 2", 0x980000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank 2", 0x980000000, 0x0C0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
 '''+original[end:]
         else:
             revised=''.join(line for line in original.splitlines(keepends=True) if 'VermeerBootMemoryDxe.inf' not in line)

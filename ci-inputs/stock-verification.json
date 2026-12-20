@@ -96,9 +96,9 @@
     }
   },
   "not_evaluated": [
-    "Xiaomi OTA ÔªÊı¾İÇ©Ãû£¨tools/verify_stock.py:metadata£©",
-    "14 ¸ö·ÖÇøÓë OTA Ç©Ãû·¶Î§µÄÖğÏî±È¶Ô£¨tools/verify_stock.py:verify_copies£©",
-    "vendor otacerts.zip µÄ³§ÉÌÖ¤ÊéÖ¸ÎÆ",
-    "AOSP update_metadata.proto µÄ schema ÕªÒª"
+    "Xiaomi OTA å…ƒæ•°æ®ç­¾åï¼ˆtools/verify_stock.py:metadataï¼‰",
+    "14 ä¸ªåˆ†åŒºä¸ OTA ç­¾åèŒƒå›´çš„é€é¡¹æ¯”å¯¹ï¼ˆtools/verify_stock.py:verify_copiesï¼‰",
+    "vendor otacerts.zip çš„å‚å•†è¯ä¹¦æŒ‡çº¹",
+    "AOSP update_metadata.proto çš„ schema æ‘˜è¦"
   ]
 }

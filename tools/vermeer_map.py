@@ -24,7 +24,9 @@ HW=LAB/'vermeer-cn-hardware.dtb'
 PORT=ROOT/'ports/vermeer-v57ap'
 ASSETS=HANDSET/'board-assets'
 # 本机适配：上游是 6 GiB 窗口；沿用旧 iOS 26 工程已实测的 8 GiB 方案。
-WINDOW=(local_machine.HIGH_WINDOW_BASE,local_machine.OWNED_MEMORY_SIZE)
+# 本机适配：窗口与 owned 分开。窗口 6 GiB、owned 4 GiB，都与上游 day 默认一致；
+# 之前把两者混为一谈（都用 8 GiB），在无 span 分配器的 DarwinBoot 下会 0 余量必败。
+WINDOW=(local_machine.HIGH_WINDOW_BASE,local_machine.HIGH_WINDOW_SIZE)
 def sha(p):return digest(p.read_bytes())
 def path(n):return (path(n.parent) if n.parent else '')+('/'+n.name if n.name else '')
 def nodes(p):
@@ -49,6 +51,7 @@ def inputs():
     require(active['build']==VERSION and active['dt']['merged_sha256']==sha(merged) and
             sha(live)==load(HANDSET/'readback.json')['fdt'],'missing verified device inputs')
     if not ota_gate:
+        global OTA_GATE_UNMET
         OTA_GATE_UNMET = {'ota_metadata_signature_verified': active.get('ota_metadata_signature_verified'),
                           'active_signed_matches': active.get('active_signed_matches'),
                           'route': active.get('route'),

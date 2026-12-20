@@ -71,10 +71,11 @@ def main() -> None:
         import local_machine
         args.gib = local_machine.data_capacity_gib()
     import local_machine
-    if args.gib * (1024 ** 3) > local_machine.DATA_REGION_BLOCKS * 4096:
-        raise SystemExit(
-            'Data seed %d GiB exceeds the %.4f GiB free between the root container and the log window '
-            'on this 32 GiB unixnu' % (args.gib, local_machine.DATA_REGION_BLOCKS * 4096 / 2 ** 30))
+    # 按 NativeUfs.cpp:1491-1499 + PersistOverlay.h:45-46 的真实公式校验。
+    # 之前拿 DATA_REGION_BLOCKS（17.87 GiB 的旧区间）比较是错的：那没算
+    # log-reserve 1024 MiB、根卷后 1024 块、位图与头块开销，16 GiB 会被放行
+    # 然后在设备上被驱动拒绝。
+    local_machine.require_data_fits(args.gib * (1024 ** 3))
 
     sys.path.insert(0, str(UNIXNU_IOS / 'scripts'))
     sys.path.insert(0, str(UNIXNU / 'drivers/DarwinBoot/Test'))
