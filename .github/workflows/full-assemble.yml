@@ -25,6 +25,10 @@ on:
         description: Run id of the green board + day UEFI run
         default: "50703070544"
         type: string
+      addon_run:
+        description: "Reuse k70-fix-d4 GPU+VPU addon from an earlier full run (empty = rebuild)"
+        default: "50772663919"
+        type: string
       stop_after:
         description: Stop after this stage
         type: choice
@@ -183,6 +187,45 @@ jobs:
 
           need () { [ -f "$1" ] || { echo "MISSING ARTIFACT FILE: $1"; exit 1; }; }
 
+          if [ -n "${{ inputs.addon_run }}" ]; then
+          echo "===== reuse k70-fix-d4 GPU+VPU addon from run ${{ inputs.addon_run }} ====="
+          mkdir -p art/addon build/vermeer-v57ap/full-bringup/gpu-addon-work
+          gh run download "${{ inputs.addon_run }}" --repo "$GITHUB_REPOSITORY" --name k70-ios27-full-images --dir art/addon
+          for f in k70-fix-d4.gpuaddon k70-fix-d4-owner.trustcache k70-fix-d4-addon.json; do
+            need "art/addon/$f"
+            cp "art/addon/$f" build/vermeer-v57ap/full-bringup/gpu-addon-work/
+          done
+          ./bin/host python - <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          work = Path('build/vermeer-v57ap/full-bringup/gpu-addon-work')
+          d = json.loads((work / 'k70-fix-d4-addon.json').read_text(encoding='utf-8'))
+          def sha(p):
+              h = hashlib.sha256()
+              with open(p, 'rb') as f:
+                  for c in iter(lambda: f.read(8 << 20), b''):
+                      h.update(c)
+              return h.hexdigest()
+          def lead8(p):
+              with open(p, 'rb') as f:
+                  return f.read(8)
+          g = work / 'k70-fix-d4.gpuaddon'
+          t = work / 'k70-fix-d4-owner.trustcache'
+          checks = {
+              'include_vpu is True': d.get('include_vpu') is True,
+              'no_vpu is False': d.get('no_vpu') is False,
+              'gpuaddon magic NGPUADD2': g.is_file() and lead8(g) == b'NGPUADD2',
+              'gpuaddon sha256 matches report': g.is_file() and sha(g) == d.get('gpu_addon_sha256'),
+              'owner trust sha256 matches report': t.is_file() and sha(t) == d.get('owner_trust_sha256'),
+          }
+          bad = 0
+          for k, v in checks.items():
+              print(('  OK   ' if v else '  FAIL ') + 'reused addon: ' + k)
+              bad += 0 if v else 1
+          sys.exit(1 if bad else 0)
+          PY
+          fi
+
           # Fixed 15 GiB Data seed (new permissions).
           need art/seed/vermeer-data-15gib.dbr
           need art/seed/vermeer-data-15gib.json
@@ -296,6 +339,26 @@ jobs:
           test -f "$F/feeds/Ath12kWifi/include/nw_abi.h"
           test -f "$F/feeds/Ath12kWifi/tools/build-supplicant.py"
           test -f "$F/feeds/QcaBluetooth/include/qbt.h"
+          # Ath12kWifi's fetch-sources.py clones the moving releng/15.1 tip (3eb35a58...)
+          # and then demands the locked commit 95719d8a...; pre-seed deps/freebsd at the
+          # locked commit so its "preserve existing checkout" branch verifies and proceeds.
+          # Done here (right after the feed clone) because build_k70_ath12k_wifi.py also
+          # invokes Ath12kWifi/tools/fetch-sources.sh during the full kernel build, even
+          # when the userspace/addon steps are skipped via addon_run reuse.
+          FB="$F/feeds/Ath12kWifi/deps/freebsd"
+          if [ ! -d "$FB/.git" ]; then
+            git init -q "$FB"
+            git -C "$FB" remote add origin https://github.com/freebsd/freebsd-src.git
+            fok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$FB" fetch -q --depth 1 --filter=blob:none origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe; then fok=1; break; fi
+              echo "freebsd fetch attempt $attempt failed"; sleep $((attempt*5))
+            done
+            test "$fok" = 1 || { echo "cannot fetch locked freebsd commit"; exit 1; }
+            git -C "$FB" sparse-checkout init --cone
+            git -C "$FB" checkout -q --detach FETCH_HEAD
+          fi
+          test "$(git -C "$FB" rev-parse HEAD)" = 95719d8a895bf8170851e9844d9b4092b1d2b6fe
 
           clone_pin "$F/feeds/IOHIDFamily" "https://github.com/apple-oss-distributions/IOHIDFamily.git" "e31e90a24c27ad6cbe981650d12a1a4124065b03"
           test -f "$F/feeds/IOHIDFamily/IOHIDFamily/IOHIDDevice.h"
@@ -321,6 +384,7 @@ jobs:
           test "$(shasum -a 256 "$F/fw/vpu/vpu30_4v.mbn" | cut -d' ' -f1)" = 6f108aec761938fab73de940d3f41280cdfcd7ac5d08a195cae79278f9ba23cc
 
           echo "===== 24A446 volumes for OS assets ====="
+          if [ -z "${{ inputs.addon_run }}" ]; then
           url="https://github.com/blacktop/ipsw/releases/download/${IPSW_TAG}/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz"
           curl -fsSL --retry 5 --max-time 600 -o "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" "$url"
           got=$(shasum -a 256 "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" | cut -d' ' -f1)
@@ -329,7 +393,9 @@ jobs:
           mkdir -p tools/env/ios-tools
           tar -xzf "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" -C tools/env/ios-tools ipsw
           chmod +x tools/env/ios-tools/ipsw
+          fi
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
+          if [ -z "${{ inputs.addon_run }}" ]; then
           ./bin/host python tools/iphone_volumes.py 2>&1 | tail -20
           ./bin/host python tools/verify_volumes.py OS 2>&1 | tail -20
           test -f build/iphone-volumes/verified/OS.raw
@@ -373,9 +439,14 @@ jobs:
           # Reclaim ~30 GiB: OS.raw and the volume disk images are not needed after the assets are copied.
           rm -rf build/iphone-volumes
           df -h / | tail -1
+          else
+          echo "addon_run=${{ inputs.addon_run }}: skipping ipsw CLI download, iphone_volumes.py, verify_volumes.py and os-assets extraction"
+          fi
 
       - name: Preflight - assert everything before compiling anything
         if: contains(fromJSON('["preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        env:
+          ADDON_RUN: ${{ inputs.addon_run }}
         run: |
           set -euo pipefail
           echo "===== tools ====="
@@ -458,7 +529,7 @@ jobs:
 
           echo "===== restored / prepared files and digests ====="
           ./bin/host python - <<'PY'
-          import hashlib, json, sys
+          import hashlib, json, os, sys
           from pathlib import Path
           def sha(p):
               h = hashlib.sha256()
@@ -467,6 +538,7 @@ jobs:
                       h.update(c)
               return h.hexdigest()
           F = 'build/vermeer-v57ap/full-bringup'
+          addon_run = os.environ.get('ADDON_RUN', '')
           files = {
               'DATA_SEED': 'build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.dbr',
               'DATA_REPORT': 'build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.json',
@@ -496,6 +568,12 @@ jobs:
               'SHENG_HID': 'src/vermeer-macos-reference/drivers/ShengHidInput/NativeHidInput.cpp',
               'GENI_SPI': 'src/UniXNU/drivers/QcomGeniSpi/GeniSpi.c',
           }
+          if addon_run:
+              files.pop('OS_BLUETOOTH', None)
+              files.pop('OS_LAUNCHD_PLIST', None)
+              files['ADDON_GPU'] = F + '/gpu-addon-work/k70-fix-d4.gpuaddon'
+              files['ADDON_TRUST'] = F + '/gpu-addon-work/k70-fix-d4-owner.trustcache'
+              files['ADDON_REPORT'] = F + '/gpu-addon-work/k70-fix-d4-addon.json'
           bad = 0
           for label, p in files.items():
               f = Path(p)
@@ -517,6 +595,23 @@ jobs:
               if f.stat().st_size != size or sha(f) != digest:
                   print(f'  FAIL    {label} expected {size} B {digest}, got {f.stat().st_size} B {sha(f)}')
                   bad += 1
+          if addon_run:
+              ad = json.loads(Path(files['ADDON_REPORT']).read_text(encoding='utf-8'))
+              g = Path(files['ADDON_GPU'])
+              t = Path(files['ADDON_TRUST'])
+              def lead8(p):
+                  with open(p, 'rb') as fh:
+                      return fh.read(8)
+              achecks = {
+                  'include_vpu is True': ad.get('include_vpu') is True,
+                  'no_vpu is False': ad.get('no_vpu') is False,
+                  'gpuaddon magic NGPUADD2': g.is_file() and lead8(g) == b'NGPUADD2',
+                  'gpuaddon sha256 matches report': g.is_file() and sha(g) == ad.get('gpu_addon_sha256'),
+                  'owner trust sha256 matches report': t.is_file() and sha(t) == ad.get('owner_trust_sha256'),
+              }
+              for k, v in achecks.items():
+                  print(('  OK   ' if v else '  FAIL ') + 'reused addon: ' + k)
+                  bad += 0 if v else 1
           d = json.loads(Path(files['DATA_REPORT']).read_text(encoding='utf-8'))
           if d.get('logical_bytes') != 16106127360 or d.get('encoded_sha256') != sha(files['DATA_SEED']):
               print('  FAIL Data seed report/logical/encoded digest mismatch', d.get('logical_bytes'))
@@ -545,28 +640,11 @@ jobs:
           echo "PREFLIGHT PASSED"
 
       - name: Build Wi-Fi, Bluetooth and audio userspace
-        if: contains(fromJSON('["userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after) && inputs.addon_run == ''
         run: |
           set -euo pipefail
           F="$PWD/build/vermeer-v57ap/full-bringup"
           export K70_REPO_ROOT="$PWD"
-          # Ath12kWifi's fetch-sources.py clones the moving releng/15.1 tip (3eb35a58...)
-          # and then demands the locked commit 95719d8a...; pre-seed deps/freebsd at the
-          # locked commit so its "preserve existing checkout" branch verifies and proceeds.
-          FB="$F/feeds/Ath12kWifi/deps/freebsd"
-          if [ ! -d "$FB/.git" ]; then
-            git init -q "$FB"
-            git -C "$FB" remote add origin https://github.com/freebsd/freebsd-src.git
-            fok=0
-            for attempt in 1 2 3 4 5; do
-              if git -C "$FB" fetch -q --depth 1 --filter=blob:none origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe; then fok=1; break; fi
-              echo "freebsd fetch attempt $attempt failed"; sleep $((attempt*5))
-            done
-            test "$fok" = 1 || { echo "cannot fetch locked freebsd commit"; exit 1; }
-            git -C "$FB" sparse-checkout init --cone
-            git -C "$FB" checkout -q --detach FETCH_HEAD
-          fi
-          test "$(git -C "$FB" rev-parse HEAD)" = 95719d8a895bf8170851e9844d9b4092b1d2b6fe
           ./bin/host python src/UniXNU-fuxi/scripts/build-wifi-userspace.py \
             "$F/m4-userspace/wifi" ios27 \
             --unixnu "$PWD/src/UniXNU" --component "$F/feeds/Ath12kWifi" \
@@ -584,7 +662,7 @@ jobs:
           ls -l "$F/m4-userspace/wifi" "$F/m4-userspace/bt" "$F/m5-userspace/audio"
 
       - name: Build the k70-fix-d4 GPU addon
-        if: contains(fromJSON('["addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after) && inputs.addon_run == ''
         run: |
           set -euo pipefail
           F="$PWD/build/vermeer-v57ap/full-bringup"
@@ -758,11 +836,14 @@ jobs:
 
       - name: Final gate before the full build
         if: contains(fromJSON('["build","pack"]'), inputs.stop_after)
+        env:
+          ADDON_RUN: ${{ inputs.addon_run }}
         run: |
           set -euo pipefail
           ./bin/host python - <<'PY'
-          import hashlib, json, sys
+          import hashlib, json, os, sys
           from pathlib import Path
+          addon_run = os.environ.get('ADDON_RUN', '')
           def sha(p):
               h = hashlib.sha256()
               with open(p, 'rb') as f:
@@ -776,16 +857,22 @@ jobs:
               print('  FAIL CLT_REF lto provenance/digest'); bad += 1
           else:
               print('  OK   CLT_REF lto provenance and digest')
-          for p in ('build/iphone-prelink/clt/kernel.experimental.map.json',
-                    'build/vermeer-v57ap/xnu/vermeer/board.toml',
-                    'build/vermeer-v57ap/xnu/vermeer/configs/vermeer_defconfig',
-                    'build/vermeer-v57ap/xnu/out/vermeer/ios-27.0.1-24A446-v57ap/vermeer/tree/.cache/xnu-work/bsd/conf/files',
-                    'build/vermeer-v57ap/full-bringup/fw/gpu/a740_zap.mbn',
-                    'build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4.gpuaddon',
-                    'build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-owner.trustcache',
-                    'build/vermeer-v57ap/full-bringup/os-assets/bluetoothd',
-                    'build/vermeer-v57ap/full-bringup/os-assets/BTAudioHALPlugin.driver',
-                    'build/vermeer-v57ap/full-bringup/os-assets/launchd.plist'):
+          paths = [
+              'build/iphone-prelink/clt/kernel.experimental.map.json',
+              'build/vermeer-v57ap/xnu/vermeer/board.toml',
+              'build/vermeer-v57ap/xnu/vermeer/configs/vermeer_defconfig',
+              'build/vermeer-v57ap/xnu/out/vermeer/ios-27.0.1-24A446-v57ap/vermeer/tree/.cache/xnu-work/bsd/conf/files',
+              'build/vermeer-v57ap/full-bringup/fw/gpu/a740_zap.mbn',
+              'build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4.gpuaddon',
+              'build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-owner.trustcache',
+          ]
+          if not addon_run:
+              paths += [
+                  'build/vermeer-v57ap/full-bringup/os-assets/bluetoothd',
+                  'build/vermeer-v57ap/full-bringup/os-assets/BTAudioHALPlugin.driver',
+                  'build/vermeer-v57ap/full-bringup/os-assets/launchd.plist',
+              ]
+          for p in paths:
               if not Path(p).exists():
                   print('  FAIL missing', p); bad += 1
               else:
@@ -887,7 +974,7 @@ jobs:
             echo
             echo "run: ${{ github.run_id }} attempt ${{ github.run_attempt }}"
             echo "ref: ${{ inputs.ref }}  stop_after: ${{ inputs.stop_after }}"
-            echo "seed_run: ${{ inputs.seed_run }}  board_run: ${{ inputs.board_run }}"
+            echo "seed_run: ${{ inputs.seed_run }}  board_run: ${{ inputs.board_run }}  addon_run: ${{ inputs.addon_run }}"
             echo "date: $(date -u +%FT%TZ)"
             echo
             echo "## files"
