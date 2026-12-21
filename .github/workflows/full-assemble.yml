@@ -301,18 +301,24 @@ jobs:
           test -f "$F/feeds/IOHIDFamily/IOHIDFamily/IOHIDDevice.h"
           echo "K70_IOHID_DIR=$F/feeds/IOHIDFamily" >> "$GITHUB_ENV"
 
-          echo "===== GPU firmware ====="
+          echo "===== GPU/VPU firmware ====="
           need () { [ -f "$1" ] || { echo "MISSING $1"; exit 1; }; }
           need ci-inputs/fw/gpu/gmu_gen70200.bin
           need ci-inputs/fw/gpu/a740_sqe.fw
           need ci-inputs/fw/gpu/a740_zap.mbn
+          need ci-inputs/fw/vpu/vpu30_4v.mbn
           cp ci-inputs/fw/gpu/gmu_gen70200.bin ci-inputs/fw/gpu/a740_sqe.fw ci-inputs/fw/gpu/a740_zap.mbn "$F/fw/gpu/"
           test "$(stat -f%z "$F/fw/gpu/gmu_gen70200.bin")" = 66844
           test "$(shasum -a 256 "$F/fw/gpu/gmu_gen70200.bin" | cut -d' ' -f1)" = 1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd98
           test "$(stat -f%z "$F/fw/gpu/a740_sqe.fw")" = 76724
           test "$(shasum -a 256 "$F/fw/gpu/a740_sqe.fw" | cut -d' ' -f1)" = 96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473
           test "$(stat -f%z "$F/fw/gpu/a740_zap.mbn")" = 12088
-          test "$(shasum -a 256 "$F/fw/gpu/a740_zap.mbn" | cut -d' ' -f1)" = 2015e9bb81b1f6efed11fdab0a5884b3f308ca41d50f4315e3ed2e36ee5e57f1
+          test "$(shasum -a 256 "$F/fw/gpu/a740_zap.mbn" | cut -d' ' -f1)" = e657da0d1ac47025caefef1c52e802e51491613476692975008616aaf9e2b4ec
+          # Official OEM-signed /odm/firmware VPU firmware (Xiaomi attestation); enables video decode.
+          mkdir -p "$F/fw/vpu"
+          cp ci-inputs/fw/vpu/vpu30_4v.mbn "$F/fw/vpu/vpu30_4v.mbn"
+          test "$(stat -f%z "$F/fw/vpu/vpu30_4v.mbn")" = 2306664
+          test "$(shasum -a 256 "$F/fw/vpu/vpu30_4v.mbn" | cut -d' ' -f1)" = 6f108aec761938fab73de940d3f41280cdfcd7ac5d08a195cae79278f9ba23cc
 
           echo "===== 24A446 volumes for OS assets ====="
           url="https://github.com/blacktop/ipsw/releases/download/${IPSW_TAG}/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz"
@@ -437,6 +443,7 @@ jobs:
                    build/vermeer-v57ap/full-bringup/feeds/QcaBluetooth \
                    build/vermeer-v57ap/full-bringup/feeds/IOHIDFamily \
                    build/vermeer-v57ap/full-bringup/fw/gpu \
+                   build/vermeer-v57ap/full-bringup/fw/vpu \
                    build/vermeer-v57ap/full-bringup/os-assets \
                    build/vermeer-v57ap/full-bringup/m4-userspace \
                    build/vermeer-v57ap/full-bringup/m5-userspace \
@@ -472,6 +479,7 @@ jobs:
               'GPU_GMU': F + '/fw/gpu/gmu_gen70200.bin',
               'GPU_SQE': F + '/fw/gpu/a740_sqe.fw',
               'GPU_ZAP': F + '/fw/gpu/a740_zap.mbn',
+              'GPU_VPU': F + '/fw/vpu/vpu30_4v.mbn',
               'OS_BLUETOOTH': F + '/os-assets/bluetoothd',
               'OS_LAUNCHD_PLIST': F + '/os-assets/launchd.plist',
               'HID_DEVICE_H': F + '/feeds/IOHIDFamily/IOHIDFamily/IOHIDDevice.h',
@@ -496,6 +504,19 @@ jobs:
                   bad += 1
                   continue
               print(f'  OK      {label:18s} {f.stat().st_size:>13,} B  {sha(f)[:16]}')
+          pinned = {
+              'GPU_GMU': (66844, '1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd98'),
+              'GPU_SQE': (76724, '96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473'),
+              'GPU_ZAP': (12088, 'e657da0d1ac47025caefef1c52e802e51491613476692975008616aaf9e2b4ec'),
+              'GPU_VPU': (2306664, '6f108aec761938fab73de940d3f41280cdfcd7ac5d08a195cae79278f9ba23cc'),
+          }
+          for label, (size, digest) in pinned.items():
+              f = Path(files[label])
+              if not f.is_file():
+                  continue  # missing already counted above
+              if f.stat().st_size != size or sha(f) != digest:
+                  print(f'  FAIL    {label} expected {size} B {digest}, got {f.stat().st_size} B {sha(f)}')
+                  bad += 1
           d = json.loads(Path(files['DATA_REPORT']).read_text(encoding='utf-8'))
           if d.get('logical_bytes') != 16106127360 or d.get('encoded_sha256') != sha(files['DATA_SEED']):
               print('  FAIL Data seed report/logical/encoded digest mismatch', d.get('logical_bytes'))
@@ -562,14 +583,14 @@ jobs:
           test -f "$F/m5-userspace/audio/report.json"
           ls -l "$F/m4-userspace/wifi" "$F/m4-userspace/bt" "$F/m5-userspace/audio"
 
-      - name: Build the k70-fix-d4 GPU addon (--no-vpu)
+      - name: Build the k70-fix-d4 GPU addon
         if: contains(fromJSON('["addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           F="$PWD/build/vermeer-v57ap/full-bringup"
           export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/bin:$PATH"
           ./bin/host python ports/vermeer-v57ap-full/scripts/build_k70_gpu_addon.py \
-            --tag fix-d4 --no-vpu \
+            --tag fix-d4 \
             --wifi-dir "$F/m4-userspace/wifi" --bt-dir "$F/m4-userspace/bt" \
             --audio-dir "$F/m5-userspace/audio" \
             --bt-audio-plugin "$F/os-assets/BTAudioHALPlugin.driver" \
@@ -583,8 +604,8 @@ jobs:
           from pathlib import Path
           d = json.loads(Path('build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-addon.json').read_text(encoding='utf-8'))
           checks = {
-              'include_vpu is false': d.get('include_vpu') is False,
-              'no_vpu is true': d.get('no_vpu') is True,
+              'include_vpu is true': d.get('include_vpu') is True,
+              'no_vpu is false': d.get('no_vpu') is False,
               'gpu addon digest present': bool(d.get('gpu_addon_sha256')),
               'owner trust digest present': bool(d.get('owner_trust_sha256')),
           }
