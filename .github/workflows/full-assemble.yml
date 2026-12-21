@@ -256,7 +256,9 @@ jobs:
 
           ./bin/host python - <<'PY' > "$RUNNER_TEMP/component-pins.tsv"
           import tomllib
-          d = tomllib.load(open('src/UniXNU/components.toml', 'rb'))
+          # The iOS 27 profile's components.toml pins QcaBluetooth a4740937 (with the --os userspace option);
+          # the core components.toml pin 22ff97f predates it and build-bluetooth-userspace.py passes --os.
+          d = tomllib.load(open('src/UniXNU-ios/components.toml', 'rb'))
           want = {'Ath12kWifi', 'QcaBluetooth'}
           for c in d['component']:
               if c['id'] in want:
