@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// K70 isolated copy of WifiScan.h matching Ath12kWifi@1846d2d NW_WIFI_SCAN_FREQUENCIES_MAX == 64.
+// K70 isolated copy of WifiScan.h matching the pinned Ath12kWifi (61c3fac) NW_WIFI_SCAN_FREQUENCIES_MAX == 32.
 #ifndef SHENG_WIFI_SCAN_H
 #define SHENG_WIFI_SCAN_H
 #include <stddef.h>
@@ -67,7 +67,7 @@ static inline void sheng_wifi_scan_multiple_target(const struct sheng_wifi_scan_
 #define SHENG_WIFI_SCAN_MULTIPLE_CHANNELS 0x214u
 #define SHENG_WIFI_SCAN_CHANNEL_ENTRY 12u
 #define SHENG_WIFI_SCAN_CHANNELS_READ 64u
-#define SHENG_WIFI_SCAN_FREQUENCIES 64u
+#define SHENG_WIFI_SCAN_FREQUENCIES 32u
 #define SHENG_WIFI_CHANNEL_2GHZ 0x8u
 #define SHENG_WIFI_CHANNEL_5GHZ 0x10u
 
