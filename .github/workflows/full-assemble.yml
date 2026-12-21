@@ -509,6 +509,23 @@ jobs:
           set -euo pipefail
           F="$PWD/build/vermeer-v57ap/full-bringup"
           export K70_REPO_ROOT="$PWD"
+          # Ath12kWifi's fetch-sources.py clones the moving releng/15.1 tip (3eb35a58...)
+          # and then demands the locked commit 95719d8a...; pre-seed deps/freebsd at the
+          # locked commit so its "preserve existing checkout" branch verifies and proceeds.
+          FB="$F/feeds/Ath12kWifi/deps/freebsd"
+          if [ ! -d "$FB/.git" ]; then
+            git init -q "$FB"
+            git -C "$FB" remote add origin https://github.com/freebsd/freebsd-src.git
+            fok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$FB" fetch -q --depth 1 --filter=blob:none origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe; then fok=1; break; fi
+              echo "freebsd fetch attempt $attempt failed"; sleep $((attempt*5))
+            done
+            test "$fok" = 1 || { echo "cannot fetch locked freebsd commit"; exit 1; }
+            git -C "$FB" sparse-checkout init --cone
+            git -C "$FB" checkout -q --detach FETCH_HEAD
+          fi
+          test "$(git -C "$FB" rev-parse HEAD)" = 95719d8a895bf8170851e9844d9b4092b1d2b6fe
           ./bin/host python src/UniXNU-fuxi/scripts/build-wifi-userspace.py \
             "$F/m4-userspace/wifi" ios27 \
             --unixnu "$PWD/src/UniXNU" --component "$F/feeds/Ath12kWifi" \
