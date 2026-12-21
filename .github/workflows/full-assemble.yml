@@ -32,13 +32,13 @@ on:
           - restore
           - inputs
           - preflight
+          - userspace
+          - addon
           - reference
           - iphone
           - clt
           - diagnostic
           - uefi
-          - userspace
-          - addon
           - build
           - pack
         default: pack
@@ -106,13 +106,13 @@ jobs:
       - name: Install the host toolchain
         run: |
           set -euo pipefail
-          brew install llvm@22 lld@22 mtools dtc make meson ninja bison flex glslang shaderc spirv-tools
+          brew install llvm@22 lld@22 mtools dtc make pkgconf meson ninja bison flex glslang shaderc spirv-tools
           # Rust 1.98.0 + rust-src via rustup: build-adreno-metal-bridge.py:144 runs
           # `cargo +1.98.0 -Z build-std=std,panic_unwind build --target arm64e-apple-ios`,
           # which Homebrew's rust formula cannot serve (no +toolchain, no rust-src).
           if ! command -v rustup >/dev/null 2>&1; then
             curl -fsSL --retry 5 -o "$RUNNER_TEMP/rustup-init.sh" https://sh.rustup.rs
-            sh "$RUNNER_TEMP/rustup-init.sh" -y --no-modify-path --profile minimal
+            sh "$RUNNER_TEMP/rustup-init.sh" -y --no-modify-path --profile minimal --default-toolchain none
           fi
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install 1.98.0 --component rust-src
@@ -147,7 +147,7 @@ jobs:
           ./bin/host python -c "import uefi_firmware.uefi, yaml, cryptography, pefile, git; print('py deps ok')"
 
       - name: Restore the green artifacts
-        if: contains(fromJSON('["restore","inputs","preflight","reference","iphone","clt","diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["restore","inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -226,7 +226,7 @@ jobs:
           ls -l build/vermeer-v57ap build/vermeer-v57ap/day-bringup/ios27 "$DAYFV"
 
       - name: Prepare the full-chain inputs
-        if: contains(fromJSON('["inputs","preflight","reference","iphone","clt","diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           F="$PWD/build/vermeer-v57ap/full-bringup"
@@ -354,7 +354,7 @@ jobs:
           df -h / | tail -1
 
       - name: Preflight - assert everything before compiling anything
-        if: contains(fromJSON('["preflight","reference","iphone","clt","diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           echo "===== tools ====="
@@ -503,8 +503,63 @@ jobs:
           PY
           echo "PREFLIGHT PASSED"
 
+      - name: Build Wi-Fi, Bluetooth and audio userspace
+        if: contains(fromJSON('["userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          F="$PWD/build/vermeer-v57ap/full-bringup"
+          export K70_REPO_ROOT="$PWD"
+          ./bin/host python src/UniXNU-fuxi/scripts/build-wifi-userspace.py \
+            "$F/m4-userspace/wifi" ios27 \
+            --unixnu "$PWD/src/UniXNU" --component "$F/feeds/Ath12kWifi" \
+            --firmware "$F/os-assets/wcn7850-fw" 2>&1 | tail -20
+          ./bin/host python src/UniXNU-fuxi/scripts/build-bluetooth-userspace.py \
+            "$F/m4-userspace/bt" ios27 \
+            --unixnu "$PWD/src/UniXNU" --bluetoothd "$F/os-assets/bluetoothd" \
+            --component "$F/feeds/QcaBluetooth" \
+            --firmware-source "$F/os-assets/qca-fw" 2>&1 | tail -20
+          ./bin/host python src/UniXNU-fuxi/scripts/build-audio-hal.py \
+            "$F/m5-userspace/audio" ios27 2>&1 | tail -20
+          test -f "$F/m4-userspace/wifi/report.json"
+          test -f "$F/m4-userspace/bt/report.json"
+          test -f "$F/m5-userspace/audio/report.json"
+          ls -l "$F/m4-userspace/wifi" "$F/m4-userspace/bt" "$F/m5-userspace/audio"
+
+      - name: Build the k70-fix-d4 GPU addon (--no-vpu)
+        if: contains(fromJSON('["addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          F="$PWD/build/vermeer-v57ap/full-bringup"
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/bin:$PATH"
+          ./bin/host python ports/vermeer-v57ap-full/scripts/build_k70_gpu_addon.py \
+            --tag fix-d4 --no-vpu \
+            --wifi-dir "$F/m4-userspace/wifi" --bt-dir "$F/m4-userspace/bt" \
+            --audio-dir "$F/m5-userspace/audio" \
+            --bt-audio-plugin "$F/os-assets/BTAudioHALPlugin.driver" \
+            --launchd-plist "$F/os-assets/launchd.plist" 2>&1 | tail -40
+          test -f "$F/gpu-addon-work/k70-fix-d4.gpuaddon"
+          test -f "$F/gpu-addon-work/k70-fix-d4-owner.trustcache"
+          test -f "$F/gpu-addon-work/k70-fix-d4-addon.json"
+          cat "$F/gpu-addon-work/k70-fix-d4-addon.json"
+          ./bin/host python - <<'PY'
+          import json, sys
+          from pathlib import Path
+          d = json.loads(Path('build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-addon.json').read_text(encoding='utf-8'))
+          checks = {
+              'include_vpu is false': d.get('include_vpu') is False,
+              'no_vpu is true': d.get('no_vpu') is True,
+              'gpu addon digest present': bool(d.get('gpu_addon_sha256')),
+              'owner trust digest present': bool(d.get('owner_trust_sha256')),
+          }
+          bad = 0
+          for k, v in checks.items():
+              print(('  OK   ' if v else '  FAIL '), k)
+              bad += 0 if v else 1
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Build the reference inputs and validate
-        if: contains(fromJSON('["reference","iphone","clt","diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p logs build/dt build/reference
@@ -553,7 +608,7 @@ jobs:
           ./bin/host python tools/validate.py 2>&1 | tail -10
 
       - name: Build the v57ap native kernel (iphone-config tree)
-        if: contains(fromJSON('["iphone","clt","diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/iphone-build native 2>&1 | tail -20
@@ -565,7 +620,7 @@ jobs:
           ls -l "build/iphone-config/out/vermeer/$PHONE/vermeer/kernel/"
 
       - name: Build the CLT LTO reference kernel and its prelink map
-        if: contains(fromJSON('["clt","diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/reference_trial.py 2>&1 | tail -30
@@ -578,7 +633,7 @@ jobs:
           ls -l "$CLT" build/iphone-prelink/clt/
 
       - name: Stage the diagnostic tree without compiling a kernel
-        if: contains(fromJSON('["diagnostic","uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python - <<'PY'
@@ -606,7 +661,7 @@ jobs:
           ls -l "$DST/.cache"
 
       - name: Build the base firmware and the 9 GiB full UEFI firmware
-        if: contains(fromJSON('["uefi","userspace","addon","build","pack"]'), inputs.stop_after)
+        if: contains(fromJSON('["uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           # 1) Base UEFI firmware (6 GiB free-region staging) from pinned src/uefi-vermeer.
@@ -635,61 +690,6 @@ jobs:
               'poc_clean_verified': d.get('poc_clean_verified') is True,
               'oneshot_removed': d.get('oneshot_removed') is True,
               'initrd_supported': d.get('initrd_supported') is True,
-          }
-          bad = 0
-          for k, v in checks.items():
-              print(('  OK   ' if v else '  FAIL '), k)
-              bad += 0 if v else 1
-          sys.exit(1 if bad else 0)
-          PY
-
-      - name: Build Wi-Fi, Bluetooth and audio userspace
-        if: contains(fromJSON('["userspace","addon","build","pack"]'), inputs.stop_after)
-        run: |
-          set -euo pipefail
-          F="$PWD/build/vermeer-v57ap/full-bringup"
-          export K70_REPO_ROOT="$PWD"
-          ./bin/host python src/UniXNU-fuxi/scripts/build-wifi-userspace.py \
-            "$F/m4-userspace/wifi" ios27 \
-            --unixnu "$PWD/src/UniXNU" --component "$F/feeds/Ath12kWifi" \
-            --firmware "$F/os-assets/wcn7850-fw" 2>&1 | tail -20
-          ./bin/host python src/UniXNU-fuxi/scripts/build-bluetooth-userspace.py \
-            "$F/m4-userspace/bt" ios27 \
-            --unixnu "$PWD/src/UniXNU" --bluetoothd "$F/os-assets/bluetoothd" \
-            --component "$F/feeds/QcaBluetooth" \
-            --firmware-source "$F/os-assets/qca-fw" 2>&1 | tail -20
-          ./bin/host python src/UniXNU-fuxi/scripts/build-audio-hal.py \
-            "$F/m5-userspace/audio" ios27 2>&1 | tail -20
-          test -f "$F/m4-userspace/wifi/report.json"
-          test -f "$F/m4-userspace/bt/report.json"
-          test -f "$F/m5-userspace/audio/report.json"
-          ls -l "$F/m4-userspace/wifi" "$F/m4-userspace/bt" "$F/m5-userspace/audio"
-
-      - name: Build the k70-fix-d4 GPU addon (--no-vpu)
-        if: contains(fromJSON('["addon","build","pack"]'), inputs.stop_after)
-        run: |
-          set -euo pipefail
-          F="$PWD/build/vermeer-v57ap/full-bringup"
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/bin:$PATH"
-          ./bin/host python ports/vermeer-v57ap-full/scripts/build_k70_gpu_addon.py \
-            --tag fix-d4 --no-vpu \
-            --wifi-dir "$F/m4-userspace/wifi" --bt-dir "$F/m4-userspace/bt" \
-            --audio-dir "$F/m5-userspace/audio" \
-            --bt-audio-plugin "$F/os-assets/BTAudioHALPlugin.driver" \
-            --launchd-plist "$F/os-assets/launchd.plist" 2>&1 | tail -40
-          test -f "$F/gpu-addon-work/k70-fix-d4.gpuaddon"
-          test -f "$F/gpu-addon-work/k70-fix-d4-owner.trustcache"
-          test -f "$F/gpu-addon-work/k70-fix-d4-addon.json"
-          cat "$F/gpu-addon-work/k70-fix-d4-addon.json"
-          ./bin/host python - <<'PY'
-          import json, sys
-          from pathlib import Path
-          d = json.loads(Path('build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-addon.json').read_text(encoding='utf-8'))
-          checks = {
-              'include_vpu is false': d.get('include_vpu') is False,
-              'no_vpu is true': d.get('no_vpu') is True,
-              'gpu addon digest present': bool(d.get('gpu_addon_sha256')),
-              'owner trust digest present': bool(d.get('owner_trust_sha256')),
           }
           bad = 0
           for k, v in checks.items():
