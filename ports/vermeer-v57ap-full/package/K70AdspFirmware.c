@@ -61,7 +61,7 @@ static int partitionRead(void *context, uint64_t offset, void *to, size_t length
 
 static int mountPartition(void)
 {
-    static const char *const names[] = {"modem_b", "modem_a"};
+    static const char *const names[] = {"modem_a", "modem_b"};
     if (gVolume) return 0;
     if (!native_ufs_part_find || !native_ufs_part_read) return ENXIO;
     struct partition *p = IOMallocType(struct partition);
@@ -202,7 +202,7 @@ int k70_gf_read_parts(void *state, K70GfConsumer consume)
     int rc=-12;
     if(!p || !v || !buf)goto done;
     rc=-19;
-    if(!native_ufs_part_find("modem_b",&p->lun,&p->first,&blocks) || !blocks || blocks>UINT64_MAX/4096)goto done;
+    if(!native_ufs_part_find("modem_a",&p->lun,&p->first,&blocks) || !blocks || blocks>UINT64_MAX/4096)goto done;
     p->cached=UINT64_MAX;
     rc=-5;
     if(fat_mount(v,blocks*4096,partitionRead,p))goto done;

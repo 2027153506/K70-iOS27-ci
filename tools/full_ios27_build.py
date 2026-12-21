@@ -34,6 +34,7 @@ from vermeer_map import (FDT, HW, LAB, REPORT, ROOT, TREE, WINDOW,
                          atomic, digest, load, require, save, sha)
 from vermeer_menu import bootimg, verify_image
 from vermeer_payload import parse_adt, policies, readback, trust_bundle
+import local_machine
 
 FUXI = ROOT / 'src/UniXNU-fuxi'
 DAY_SRC = ROOT / 'ports/vermeer-v57ap-day'
@@ -66,8 +67,10 @@ PACK_OUT = AREA / 'pack'
 PRELINK_TAG = R2 or 'full-ios27'
 PRELINK_KERNEL = ROOT / 'build/iphone-prelink' / PRELINK_TAG / 'kernel.experimental.macho'
 
-DATA_SEED = LAB / 'day-bringup/ios27/vermeer-data-30gib.dbr'
-DATA_REPORT = LAB / 'day-bringup/ios27/vermeer-data-30gib.json'
+# 本机适配：种子容量来自 local_machine（本机 32 GiB unixnu 定值 15 GiB），不再硬编码 30 GiB。
+DATA_GIB = local_machine.data_capacity_gib()
+DATA_SEED = LAB / 'day-bringup/ios27' / f'vermeer-data-{DATA_GIB}gib.dbr'
+DATA_REPORT = LAB / 'day-bringup/ios27' / f'vermeer-data-{DATA_GIB}gib.json'
 DAY_EFI_ROOT = LAB / 'day-bringup/uefi/firmware'
 DAY_FD = DAY_EFI_ROOT / 'Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
 DAY_UEFI_REPORT = REPORT / 'day-uefi-build.json'
@@ -455,8 +458,8 @@ VARIANTS = {
         owned_memory_size=OWNED_MEMORY_SIZE_8G,
         uefi_8gib=True,
         fat_mib=FAT_MIB_ADDON,
-        gpu_addon=GPU_ADDON_WORK / 'k70-m6.gpuaddon',
-        owner_trust=GPU_ADDON_WORK / 'k70-m6-owner.trustcache',
+        gpu_addon=GPU_ADDON_WORK / 'k70-fix-d4.gpuaddon',
+        owner_trust=GPU_ADDON_WORK / 'k70-fix-d4-owner.trustcache',
         wireless_adt=True,
         audio_fixups=True,
         allow_regression=False,
@@ -710,8 +713,8 @@ VARIANTS = {
         owned_memory_size=OWNED_MEMORY_SIZE_8G,
         uefi_8gib=True,
         fat_mib=FAT_MIB_ADDON,
-        gpu_addon=GPU_ADDON_WORK / 'k70-m6.gpuaddon',
-        owner_trust=GPU_ADDON_WORK / 'k70-m6-owner.trustcache',
+        gpu_addon=GPU_ADDON_WORK / 'k70-fix-d4.gpuaddon',
+        owner_trust=GPU_ADDON_WORK / 'k70-fix-d4-owner.trustcache',
         wireless_adt=True,
         audio_fixups=True,
         allow_regression=False,
@@ -1198,10 +1201,11 @@ def generate_usb_patch():
 
 def prepare():
     check_policies()
-    require(DATA_SEED.is_file() and DATA_REPORT.is_file(), 'missing 30 GiB persistent Data seed')
+    require(DATA_SEED.is_file() and DATA_REPORT.is_file(), f'missing {DATA_GIB} GiB persistent Data seed')
     data_meta = load(DATA_REPORT)
     data_uuid = data_meta['volume_uuid']
-    require(data_uuid == 'C12EE215-882E-48D8-9D88-A255FE908897', f'unexpected Data UUID: {data_uuid}')
+    require(bool(re.fullmatch(r'[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}', str(data_uuid))),
+            f'invalid Data volume UUID: {data_uuid}')
     require(not AREA.is_symlink() and not DEV.is_symlink(), 'unsafe build path')
     DEV.mkdir(parents=True, exist_ok=True)
     link(AREA / 'driver', DRIVER)
@@ -1692,6 +1696,7 @@ def make_ios27_config(title, args_line):
 
 def pack_variant(vname):
     PACK_OUT.mkdir(parents=True, exist_ok=True)
+    (LAB / 'payload').mkdir(parents=True, exist_ok=True)
     spec = VARIANTS[vname]
     use_8gib = bool(spec.get('uefi_8gib', False))
     efi_root = FULL_UEFI_EFI_ROOT if use_8gib else DAY_EFI_ROOT

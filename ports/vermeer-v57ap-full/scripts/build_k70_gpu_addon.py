@@ -451,6 +451,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--tag', default='m2', help='Output addon tag (e.g. m2, m4, m5, m6, full)')
     ap.add_argument('--include-vpu', action='store_true', default=True)
+    ap.add_argument('--no-vpu', action='store_true', default=False,
+                    help='Skip packaging vpu30_4v.mbn (VPU firmware not extracted; K70VideoProbe falls back harmlessly)')
     ap.add_argument('--wifi-dir', type=Path, default=None, help='Prebuilt Wi-Fi userspace dir (bin/etc/daemons/firmware/report.json)')
     ap.add_argument('--bt-dir', type=Path, default=None, help='Prebuilt Bluetooth userspace dir (userland/{bin,lib}, firmware/qca, report.json)')
     ap.add_argument('--audio-dir', type=Path, default=None, help='Prebuilt ShengAudio.driver output dir')
@@ -461,6 +463,7 @@ def main():
     ap.add_argument('--extra-dir', action='append', nargs=2, metavar=('PREFIX', 'LOCAL_DIR'), default=[],
                     help='Additional (addon_prefix, local_dir) pairs to append via addon-add-dir.py')
     args = ap.parse_args()
+    include_vpu = bool(args.include_vpu and not args.no_vpu)
 
     base_work = ROOT / 'build/vermeer-v57ap/full-bringup/gpu-addon-work'
     r2 = args.tag.startswith('r2-')
@@ -554,7 +557,7 @@ def main():
         bt_job_overrides = None
         wifi_cache_report = None
 
-        if args.include_vpu:
+        if include_vpu:
             vpu_fw = ROOT / 'build/vermeer-v57ap/full-bringup/fw/vpu/vpu30_4v.mbn'
             if not vpu_fw.is_file():
                 raise SystemExit(f'Missing K70 ODM OEM-signed VPU firmware: {vpu_fw}')
@@ -663,7 +666,8 @@ def main():
         owner_trust_bytes=out_trust.stat().st_size,
         owner_trust_sha256=sha256_file(out_trust),
         cdhashes=hashes,
-        include_vpu=args.include_vpu,
+        include_vpu=include_vpu,
+        no_vpu=bool(args.no_vpu),
     )
     report_path = work / f'k70-{args.tag}-addon.json'
     report_path.write_text(json.dumps(report, indent=2) + '\n')

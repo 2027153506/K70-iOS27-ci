@@ -20,7 +20,9 @@ K70_GMU_SHA256 = '1a2a419c39046d3141fc5fed5aa7f971de2db40cc7a1d89693c3e26fad64dd
 K70_SQE_BYTES = 76724
 K70_SQE_SHA256 = '96fee336424b139100fc60b5b45a907360e4b3936d7e1d00406b9bd80ca48473'
 K70_ZAP_BYTES = 12088
-K70_ZAP_SHA256 = '66e9f3d43d63ad010baae6455c5680801bc68390b87968eab72e98a13eb1a29f'
+# 本机 HyperOS OS3.0.318.0.WNKCNXM 的 TZ 签名 a740_zap.{mdt,b00,b01,b02} 按 ELF 程序头
+# (p_offset 0x0/0x1000/0x2000) 以 pil-squasher 规范合成，12,088 B；与作者机上 66e9f3d4… 不同。
+K70_ZAP_SHA256 = '2015e9bb81b1f6efed11fdab0a5884b3f308ca41d50f4315e3ed2e36ee5e57f1'
 
 c_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))
 cxx_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))

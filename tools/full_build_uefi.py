@@ -3,9 +3,9 @@
 Builds an isolated UEFI firmware volume in build/vermeer-v57ap/full-bringup/uefi/
 without touching src/*, private/*, day-bringup, or any sealed historical artifact:
   - Identical clean UniXNU + DarwinBoot PoC dc cvac + 64-descriptor GetMap headroom as day-bringup.
-  - Expands MemoryMapLib.c "DRAM bank 2" at 0xA00000000 from 0x40000000 (1 GiB) to 0x100000000 (4 GiB),
-    exposing contiguous [0x8C0000000, 0xB00000000) = 9 GiB inside K70's real 13 GiB high DRAM
-    ([0x8C0000000, 0xC00000000) verified from live DTB) so iOS 27 can use 8 GiB owned_memory_size.
+  - Expands MemoryMapLib.c "DRAM bank 2" at 0x980000000 from 0x0C0000000 (3 GiB) to 0x180000000 (6 GiB),
+    exposing contiguous [0x8C0000000, 0xB00000000) = 9 GiB (matches this phone's /proc/iomem
+    8c0000000-affffefff) so iOS 27 can use 8 GiB owned_memory_size.
 """
 import difflib
 import os
@@ -31,8 +31,8 @@ MODFD = EFI / FD.relative_to(FW)
 DRIVER = SHADOW / 'drivers/DarwinBoot/DarwinBootPkg/Driver'
 RESULT = REPORT / 'full-uefi-8gib-build.json'
 
-OLD_BANK2 = '{"DRAM bank 2", 0xA00000000, 0x40000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},'
-NEW_BANK2 = '{"DRAM bank 2", 0xA00000000, 0x100000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},'
+OLD_BANK2 = '{"DRAM bank 2", 0x980000000, 0x0C0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},'
+NEW_BANK2 = '{"DRAM bank 2", 0x980000000, 0x180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},'
 
 
 def sync_and_stage():
@@ -71,7 +71,7 @@ def sync_and_stage():
         atomic(DRIVER / name, after.encode())
         diff += ''.join(difflib.unified_diff(before.splitlines(True), after.splitlines(True), 'a/' + name, 'b/' + name))
     atomic(BASE / 'full-uefi-8gib.patch', diff.encode())
-    print('PASS staged isolated 8 GiB UEFI sources (DRAM bank 2 = 4 GiB, window = 9 GiB)', flush=True)
+    print('PASS staged isolated 8 GiB UEFI sources (DRAM bank 2 = 6 GiB, window = 9 GiB)', flush=True)
 
 
 def verify_8gib_fd():
@@ -93,7 +93,7 @@ def verify_8gib_fd():
     raw = MODFD.read_bytes()
     desc = descriptors(EFI / MEM)
     bank2 = [area for name, area, _ in desc if name == 'DRAM bank 2']
-    require(bank2 == [(0xA00000000, 0x100000000)], f'unexpected DRAM bank 2: {bank2}')
+    require(bank2 == [(0x980000000, 0x180000000)], f'unexpected DRAM bank 2: {bank2}')
     marker = desc[0][0].encode()
     require(raw.count(marker) == 1, 'memory table marker missing in 8 GiB FD')
     pos = raw.index(marker)
