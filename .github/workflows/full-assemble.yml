@@ -372,7 +372,8 @@ jobs:
 
           echo "===== Rust 1.98.0 + rust-src ====="
           cargo +1.98.0 --version
-          rustup component list --toolchain 1.98.0 --installed | grep -q '^rust-src' \n            || { echo "MISSING rust-src for toolchain 1.98.0"; exit 1; }
+          rustup component list --toolchain 1.98.0 --installed | grep -q '^rust-src' \
+            || { echo "MISSING rust-src for toolchain 1.98.0"; exit 1; }
           rustc --version
 
           echo "===== python packages ====="
