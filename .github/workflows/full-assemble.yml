@@ -106,7 +106,17 @@ jobs:
       - name: Install the host toolchain
         run: |
           set -euo pipefail
-          brew install llvm@22 lld@22 mtools dtc make rust meson ninja bison flex glslang
+          brew install llvm@22 lld@22 mtools dtc make meson ninja bison flex glslang shaderc spirv-tools
+          # Rust 1.98.0 + rust-src via rustup: build-adreno-metal-bridge.py:144 runs
+          # `cargo +1.98.0 -Z build-std=std,panic_unwind build --target arm64e-apple-ios`,
+          # which Homebrew's rust formula cannot serve (no +toolchain, no rust-src).
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/rustup-init.sh" https://sh.rustup.rs
+            sh "$RUNNER_TEMP/rustup-init.sh" -y --no-modify-path --profile minimal
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install 1.98.0 --component rust-src
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           python3 -m venv tools/env
           # bin/host puts tools/env/bin ahead of /usr/bin; macOS ships GNU Make 3.81,
           # which does not understand EDK2 grouped target `&:` and corrupts VfrLexer.cpp.
@@ -348,7 +358,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "===== tools ====="
-          for t in clang llvm-objcopy llvm-nm llvm-objdump mformat mcopy dtc fdtput fdtget cargo meson ninja bison flex glslangValidator git; do
+          for t in clang llvm-objcopy llvm-nm llvm-objdump llvm-as mformat mcopy dtc fdtput fdtget cargo rustup glslc spirv-val meson ninja bison flex glslangValidator git; do
             p=$(command -v "$t" 2>/dev/null || true)
             if [ -z "$p" ]; then
               p=$(ls /opt/homebrew/opt/llvm@22/bin/"$t" 2>/dev/null || true)
@@ -359,6 +369,11 @@ jobs:
           ./bin/host sh -c 'command -v make; make --version | head -1'
           ./bin/host sh -c 'make --version | head -1' | grep -qE 'GNU Make ([4-9]|[1-9][0-9])' \
             || { echo "make via bin/host is not 4.x+; EDK2 grouped targets need it"; exit 1; }
+
+          echo "===== Rust 1.98.0 + rust-src ====="
+          cargo +1.98.0 --version
+          rustup component list --toolchain 1.98.0 --installed | grep -q '^rust-src' \n            || { echo "MISSING rust-src for toolchain 1.98.0"; exit 1; }
+          rustc --version
 
           echo "===== python packages ====="
           ./bin/host python - <<'PY'
@@ -654,7 +669,7 @@ jobs:
         run: |
           set -euo pipefail
           F="$PWD/build/vermeer-v57ap/full-bringup"
-          export PATH="/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/bin:$PATH"
           ./bin/host python ports/vermeer-v57ap-full/scripts/build_k70_gpu_addon.py \
             --tag fix-d4 --no-vpu \
             --wifi-dir "$F/m4-userspace/wifi" --bt-dir "$F/m4-userspace/bt" \
