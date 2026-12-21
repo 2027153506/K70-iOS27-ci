@@ -106,7 +106,7 @@ jobs:
       - name: Install the host toolchain
         run: |
           set -euo pipefail
-          brew install llvm@22 lld@22 mtools dtc make cargo meson ninja bison flex glslang
+          brew install llvm@22 lld@22 mtools dtc make rust meson ninja bison flex glslang
           python3 -m venv tools/env
           # bin/host puts tools/env/bin ahead of /usr/bin; macOS ships GNU Make 3.81,
           # which does not understand EDK2 grouped target `&:` and corrupts VfrLexer.cpp.
