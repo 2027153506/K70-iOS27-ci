@@ -154,8 +154,14 @@ jobs:
           # The script also sets umask(0o077), so everything it writes is root-owned
           # and mode 0600. Hand the output directory back to the runner user or the
           # collect step and upload-artifact fail with Permission denied.
+          #
+          # 另外：sudo 下的 umask(0o077) 会把脚本新建的父目录 build/vermeer-v57ap
+          # 也变成 root 0700，只归还最内层目录不够，ls 与 Collect 仍会 Permission
+          # denied。所以先用普通用户建好整条路径，再对 build/vermeer-v57ap 整棵
+          # 归还属主。
+          mkdir -p build/vermeer-v57ap/day-bringup/ios27
           sudo ./bin/host python tools/day_make_data_seed.py --gib "${{ inputs.gib }}" 2>&1 | tail -30
-          sudo chown -R "$(id -u):$(id -g)" build/vermeer-v57ap/day-bringup/ios27
+          sudo chown -R "$(id -u):$(id -g)" build/vermeer-v57ap
           ls -l build/vermeer-v57ap/day-bringup/ios27/
 
       - name: Collect the seed

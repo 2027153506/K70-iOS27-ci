@@ -123,12 +123,35 @@ jobs:
           # bin/host puts tools/env/bin ahead of /usr/bin; macOS ships GNU Make
           # 3.81, which does not understand EDK2's grouped target `&:` and can run
           # the antlr/dlg recipe twice concurrently, corrupting VfrLexer.cpp.
-          printf '#!/bin/sh\nexec /opt/homebrew/opt/make/bin/gmake "$@"\n' > tools/env/bin/make
-          chmod +x tools/env/bin/make
-          ./bin/host sh -c 'command -v make; make --version | head -1'
+              printf '#!/bin/sh\nexec /opt/homebrew/opt/make/bin/gmake "$@"\n' > tools/env/bin/make
+              chmod +x tools/env/bin/make
           ./bin/host python -m pip install --upgrade pip
           ./bin/host python -m pip install -r tools/usb-requirements.txt
           ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
+          # vermeer_menu.py:26 imports uefi_firmware.uefi. The runner's default
+          # python3 is 3.15, which this package may not support; fall back to a
+          # Homebrew python that does and rebuild the venv on it.
+          if ! ./bin/host python -m pip install uefi-firmware; then
+            echo "uefi-firmware failed on $(./bin/host python -V); retrying on a supported python"
+            for py in python@3.13 python@3.12 python@3.11; do
+              brew install "$py" || continue
+              bin="$(brew --prefix "$py")/bin/python3"
+              [ -x "$bin" ] || continue
+              rm -rf tools/env
+              "$bin" -m venv tools/env
+              printf '#!/bin/sh\nexec /opt/homebrew/opt/make/bin/gmake "$@"\n' > tools/env/bin/make
+              chmod +x tools/env/bin/make
+              ./bin/host python -m pip install --upgrade pip
+              ./bin/host python -m pip install -r tools/usb-requirements.txt
+              ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
+              if ./bin/host python -m pip install uefi-firmware; then
+                echo "uefi-firmware installed on $("$bin" -V)"
+                break
+              fi
+            done
+          fi
+          # 早失败：缺这个模块会让 day_build_uefi.py 走完整个 EDK2 编译才崩。
+          ./bin/host python -c "from uefi_firmware.uefi import FirmwareFile, FirmwareVolume; print('uefi_firmware import OK')"
 
       - name: Build the reference inputs and validate
         if: contains(fromJSON('["reference","iphone","merge","board","firmware","day_uefi"]'), inputs.stop_after)

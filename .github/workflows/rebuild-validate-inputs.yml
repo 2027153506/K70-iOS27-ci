@@ -30,8 +30,8 @@ on:
           - inputs
           - validate
           - iphone
-          - diagnostic
           - clt
+          - diagnostic
         default: validate
 
 env:
@@ -117,7 +117,7 @@ jobs:
           # exists, so PyYAML is not available.
           python3 - <<'PY'
           import re, sys
-          ORDER = ['deps','preflight','base','kernel','dtb','menu','inputs','validate','iphone','diagnostic','clt']
+          ORDER = ['deps','preflight','base','kernel','dtb','menu','inputs','validate','iphone','clt','diagnostic']
           PREFIX = [
               ('Rebuild logs/k70-preflight.log', 'preflight'),
               ('Build the reference package and UEFI firmware', 'base'),
@@ -128,8 +128,8 @@ jobs:
               ('Run tools/target.py', 'inputs'),
               ('Run tools/validate.py', 'validate'),
               ('Build the v57ap native kernel', 'iphone'),
-              ('Build the diagnostic kernel', 'diagnostic'),
               ('Build the CLT LTO reference kernel', 'clt'),
+              ('Build the diagnostic kernel', 'diagnostic'),
           ]
           path = '.github/workflows/rebuild-validate-inputs.yml'
           cur, bad, seen = None, 0, set()
@@ -212,7 +212,7 @@ jobs:
           exit 0
 
       - name: Rebuild logs/k70-preflight.log (reference OS patch plan)
-        if: contains(fromJSON('["preflight","base","kernel","dtb","menu","inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["preflight","base","kernel","dtb","menu","inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p logs
@@ -237,7 +237,7 @@ jobs:
             || { echo "FAILED: last line does not carry '78 patches'"; exit 1; }
 
       - name: Build the reference package and UEFI firmware
-        if: contains(fromJSON('["base","kernel","dtb","menu","inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["base","kernel","dtb","menu","inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set +e
           VFR=src/uefi-vermeer/Mu_Basecore/BaseTools/Source/C/VfrCompile
@@ -266,7 +266,7 @@ jobs:
           ls -l src/uefi-vermeer/Build/vermeerPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
 
       - name: Build the reference native-only kernel
-        if: contains(fromJSON('["kernel","dtb","menu","inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["kernel","dtb","menu","inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/source-build 2>&1 | tail -60
@@ -274,7 +274,7 @@ jobs:
           cat "src/UniXNU/out/vermeer/$REF_OS/vermeer/kernel/kernel.json"
 
       - name: Rebuild build/dt/vermeer.dtb
-        if: contains(fromJSON('["dtb","menu","inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["dtb","menu","inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p build/dt
@@ -298,7 +298,7 @@ jobs:
           dtc -I dtb -O dts build/dt/vermeer.dtb 2>/dev/null | head -20
 
       - name: Rebuild build/reference/vermeer-menu-only.reference.img
-        if: contains(fromJSON('["menu","inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["menu","inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           mkdir -p build/reference
@@ -345,14 +345,14 @@ jobs:
           PY
 
       - name: Fetch the pinned iPhone18,3 24A446 components
-        if: contains(fromJSON('["inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -20
           ls -l cache/iphone18_3-24A446/
 
       - name: Run tools/target.py (iPhone configuration preflight)
-        if: contains(fromJSON('["inputs","validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["inputs","validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/target.py 2>&1 | tail -20
@@ -360,7 +360,7 @@ jobs:
           cat reports/iphone-preflight.json
 
       - name: Run tools/validate.py
-        if: contains(fromJSON('["validate","iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["validate","iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           ./bin/host python tools/validate.py 2>&1 | tail -30
@@ -368,7 +368,7 @@ jobs:
           cat reports/build.json
 
       - name: Build the v57ap native kernel (day chain step 2)
-        if: contains(fromJSON('["iphone","diagnostic","clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["iphone","clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           # validate() is the gate iphone.prepare() opens with; it now passes on a
@@ -381,18 +381,8 @@ jobs:
           echo "--- kernel.json ---"
           cat "$K/kernel.json"
 
-      - name: Build the diagnostic kernel (day chain step 3)
-        if: contains(fromJSON('["diagnostic","clt"]'), inputs.stop_after)
-        run: |
-          set -euo pipefail
-          # day_ios27_full.prepare() reads base.DEV = build/vermeer-v57ap/xnu/vermeer
-          # and base.STAGE/.cache/sources, both produced here. It needs the v57ap
-          # tree from the previous stage, not its own clone.
-          ./bin/diagnostic-kernel 2>&1 | tail -40
-          ls -l build/vermeer-v57ap/xnu/out/vermeer/$PHONE/vermeer/kernel/ || true
-
       - name: Build the CLT LTO reference kernel (day chain step 4)
-        if: contains(fromJSON('["clt"]'), inputs.stop_after)
+        if: contains(fromJSON('["clt","diagnostic"]'), inputs.stop_after)
         run: |
           set -euo pipefail
           # day_ios27_full.compile_and_prelink() prelinks against base.CLT_REF =
@@ -402,6 +392,18 @@ jobs:
           ./bin/host python tools/reference_trial.py 2>&1 | tail -40
           ls -l build/iphone-release-clt/build/xnu/fileset-reference/ || true
           cat build/iphone-release-clt/toolchain.json || true
+
+      - name: Build the diagnostic kernel (day chain step 3)
+        if: contains(fromJSON('["diagnostic"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          # diagnostic_kernel.py:107 的 finish 路径调用 prelink(..., reference=CLT_REF)，
+          # 所以必须在 tools/reference_trial.py 产出 CLT 参考内核之后跑。
+          # day_ios27_full.prepare() reads base.DEV = build/vermeer-v57ap/xnu/vermeer
+          # and base.STAGE/.cache/sources, both produced here. It needs the v57ap
+          # tree from the previous stage, not its own clone.
+          ./bin/diagnostic-kernel 2>&1 | tail -40
+          ls -l build/vermeer-v57ap/xnu/out/vermeer/$PHONE/vermeer/kernel/ || true
 
       - name: Collect the rebuilt inputs
         if: always()
