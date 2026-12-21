@@ -145,6 +145,21 @@ jobs:
             done
           fi
           ./bin/host python -c "import uefi_firmware.uefi, yaml, cryptography, pefile, git; print('py deps ok')"
+          # bin/host resets PATH to a fixed list without ~/.cargo/bin or
+          # /opt/homebrew/opt/rustup/bin (the keg-only Homebrew rustup on the
+          # runner), so the GPU addon's build-adreno-metal-bridge.py cannot find
+          # `cargo`. Expose the rustup proxies through tools/env/bin, which
+          # bin/host puts early on PATH. Done after any venv rebuild above.
+          for tool in cargo rustc rustup rustdoc; do
+            tool_path="$(command -v "$tool" 2>/dev/null || true)"
+            if [ -z "$tool_path" ] && [ -x "/opt/homebrew/opt/rustup/bin/$tool" ]; then
+              tool_path="/opt/homebrew/opt/rustup/bin/$tool"
+            fi
+            [ -n "$tool_path" ] || { echo "MISSING TOOL after rustup setup: $tool"; exit 1; }
+            ln -sf "$tool_path" "tools/env/bin/$tool"
+          done
+          ls -l tools/env/bin/cargo tools/env/bin/rustc tools/env/bin/rustup
+          ./bin/host sh -c 'command -v cargo && cargo +1.98.0 --version && rustc --version'
 
       - name: Restore the green artifacts
         if: contains(fromJSON('["restore","inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
@@ -375,6 +390,11 @@ jobs:
           rustup component list --toolchain 1.98.0 --installed | grep -q '^rust-src' \
             || { echo "MISSING rust-src for toolchain 1.98.0"; exit 1; }
           rustc --version
+          # The addon step runs under ./bin/host, whose PATH is a fixed list;
+          # assert cargo/rustc/rust-src resolve in that environment too.
+          ./bin/host sh -c 'command -v cargo; command -v rustc; cargo +1.98.0 --version; rustc +1.98.0 --version'
+          ./bin/host sh -c 'rustup component list --toolchain 1.98.0 --installed' | grep -q '^rust-src' \
+            || { echo "MISSING rust-src for toolchain 1.98.0 via bin/host"; exit 1; }
 
           echo "===== python packages ====="
           ./bin/host python - <<'PY'
