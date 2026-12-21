@@ -425,7 +425,9 @@ jobs:
           CLT="build/iphone-release-clt/build/xnu/fileset-reference"
           if [ -f "$CLT/mach.release.bcm2837.unstripped.noctf" ]; then
             cp "$CLT/mach.release.bcm2837.unstripped.noctf" rebuild-out/clt-reference.macho
-            cp "$CLT/mach.release.bcm2837.unstripped.noctf.json" rebuild-out/clt-reference.json 2>/dev/null || true
+            # 名字是 mach.release.bcm2837.unstripped.json，不是 .noctf.json；
+            # 之前写错导致归档里没有这个 JSON，prelink_phone.py:44 必读它。
+            cp "$CLT/mach.release.bcm2837.unstripped.json" rebuild-out/clt-reference.json
             cp build/iphone-release-clt/toolchain.json rebuild-out/clt-toolchain.json 2>/dev/null || true
             echo "collected CLT LTO reference"
           else
