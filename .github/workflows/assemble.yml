@@ -426,7 +426,9 @@ jobs:
               return h.hexdigest()
           clt = Path('build/iphone-release-clt/build/xnu/fileset-reference/'
                      'mach.release.bcm2837.unstripped.noctf')
-          meta = json.loads(Path(str(clt) + '.json').read_text(encoding='utf-8'))
+          # with_suffix('.json') 得到 mach.release.bcm2837.unstripped.json；
+          # str(clt)+'.json' 会拼成不存在的 .unstripped.noctf.json。
+          meta = json.loads(clt.with_suffix('.json').read_text(encoding='utf-8'))
           bad = 0
           if meta.get('inputs', {}).get('mode') != 'lto':
               print('  FAIL CLT_REF json inputs.mode != lto'); bad += 1
