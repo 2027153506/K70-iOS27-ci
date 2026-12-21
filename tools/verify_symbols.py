@@ -19,7 +19,14 @@ def verify(native,reference):
     outer='__ZN8OSSymbol10withStringEPK8OSString'
     identity={int(k,16):v['name'] for k,v in base['functions'].items()}
     require(identity[0xfffffe000b2a5104]==outer and identity[0xfffffe000b2a5360]==copy,'caller or copy-site identity')
-    require(0xfffffe000b2a51e0 not in identity,'already mapped')
+    # 本机适配：Apple clang 21 的 CLT 基准预链接可能已经自动匹配出这个地址。
+    # 原断言 'already mapped' 无条件拒绝，会让已经正确映射的情况白跑一轮。
+    # 改为：同名正确映射放行，映射成别的符号仍然硬报错。
+    # 后续 emit_prelink.py 仍通过 anchor_reviewed() 写入 how='reviewed'，
+    # prelink_phone.py:103 的绑定校验不受影响。
+    existing=identity.get(0xfffffe000b2a51e0)
+    print(f'  0xfffffe000b2a51e0 -> {existing!r} (期望 {symbol})',flush=True)
+    require(existing in (None,symbol),'conflicting mapping')
     common={'_strnlen','__ZNK12OSSymbolPool10findSymbolE10smrh_key_t','__ZN12OSSymbolPool12insertSymbolER11OSSharedPtrI8OSSymbolE10smrh_key_tb'}
     def check(im,a):
         starts=im.function_starts()

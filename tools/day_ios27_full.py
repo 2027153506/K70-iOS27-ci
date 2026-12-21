@@ -711,6 +711,9 @@ def pack_variant(vname):
     day_fd_sha = sha(DAY_FD)
     require(day_fd_sha == uefi_meta['fd_sha256'], 'daytime UEFI FD digest mismatch')
     PACK_OUT.mkdir(parents=True, exist_ok=True)
+    # vermeer_payload.readback() 在 LAB/'payload' 下用 mcopy 解包回读，
+    # 该目录不存在时 pack 会直接炸；vermeer_board/vermeer_firmware 都不建它。
+    (LAB / 'payload').mkdir(parents=True, exist_ok=True)
     spec = VARIANTS[vname]
     src_kernel = ROOT / 'build/iphone-prelink/day-ios27-full/kernel.experimental.macho'
     require(src_kernel.is_file(), f'missing prelinked kernel: {src_kernel}')
