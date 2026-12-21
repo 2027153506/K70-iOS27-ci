@@ -110,6 +110,10 @@ def main() -> None:
                 ]))
                 data_dev = attached['system-entities'][0]['dev-entry']
                 data_mount = Path(next(e['mount-point'] for e in attached['system-entities'] if e.get('mount-point')))
+                # 0o077 umask (needed for the host output files) must not leak into the
+                # APFS seed: unprivileged daemons (installcoordinationd etc.) need to
+                # traverse /private/var/containers and friends.
+                prior_umask = os.umask(0o022)
                 try:
                     var_src = os_mount / 'private/var'
                     for current, dirs, files in os.walk(var_src, followlinks=False):
@@ -127,10 +131,20 @@ def main() -> None:
                                 shutil.copy2(src, dst)
                     for name in (
                         'keybags', 'keybags/backup', 'mobile/tmp', 'tmp', 'run',
-                        'containers/Bundle', 'containers/Data/System',
+                        'containers', 'containers/Bundle', 'containers/Data',
+                        'containers/Data/System', 'containers/Shared',
                         'containers/Shared/SystemGroup', 'containers/Temp',
+                        'root/Library', 'root/Library/Preferences',
                     ):
                         (data_mount / name).mkdir(parents=True, exist_ok=True)
+                    for name in (
+                        'keybags', 'keybags/backup', 'run',
+                        'containers', 'containers/Bundle', 'containers/Data',
+                        'containers/Data/System', 'containers/Shared',
+                        'containers/Shared/SystemGroup', 'containers/Temp',
+                        'root/Library', 'root/Library/Preferences',
+                    ):
+                        (data_mount / name).chmod(0o755)
                     (data_mount / 'tmp').chmod(0o1777)
                     if args.skip_setup:
                         merge(data_mount, 'mobile', 'com.apple.purplebuddy', dict(
@@ -154,6 +168,9 @@ def main() -> None:
                                 CAEnableDeepFramebuffer=False,
                                 CAEnableFramebufferCompression=False,
                                 CAEnableIOSurfaceCompression=False))
+                    for pref in sorted((data_mount / 'mobile/Library/Preferences').glob('*.plist')):
+                        os.chown(pref, 501, 501, follow_symlinks=False)
+                        pref.chmod(0o644)
                     # Fresh, disposable seed only. Never repair a mounted phone or reuse host UID.
                     for rel, uid, mode in (
                         ('db/lockdown',213,0o700),('mobile',501,0o711),('mobile/tmp',501,0o700),
@@ -171,7 +188,37 @@ def main() -> None:
                         st = path.lstat()
                         if (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode)) != (uid,uid,mode):
                             raise RuntimeError('owner-aware seed creation failed: '+rel)
+
+                    # Hard self-check before detach: a seed that cannot be traversed
+                    # by unprivileged daemons must never be published.
+                    def _mode(path):
+                        return stat.S_IMODE(path.lstat().st_mode)
+                    for rel in (
+                        'keybags', 'keybags/backup', 'run',
+                        'containers', 'containers/Bundle', 'containers/Data',
+                        'containers/Data/System', 'containers/Shared',
+                        'containers/Shared/SystemGroup', 'containers/Temp',
+                        'root/Library', 'root/Library/Preferences',
+                    ):
+                        got = _mode(data_mount / rel)
+                        if got != 0o755:
+                            raise RuntimeError(f'seed self-check failed: {rel} mode {oct(got)} != 0o755')
+                    if _mode(data_mount / 'tmp') != 0o1777:
+                        raise RuntimeError(f'seed self-check failed: tmp mode {oct(_mode(data_mount / "tmp"))} != 0o1777')
+                    sb = data_mount / 'mobile/Library/Preferences/com.apple.springboard.plist'
+                    st = sb.lstat()
+                    if (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (501, 501, 0o644):
+                        raise RuntimeError(
+                            f'seed self-check failed: springboard.plist {st.st_uid}:{st.st_gid} '
+                            f'{oct(stat.S_IMODE(st.st_mode))} != 501:501 0o644')
+                    ld = data_mount / 'db/lockdown'
+                    st = ld.lstat()
+                    if (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (213, 213, 0o700):
+                        raise RuntimeError(
+                            f'seed self-check failed: db/lockdown {st.st_uid}:{st.st_gid} '
+                            f'{oct(stat.S_IMODE(st.st_mode))} != 213:213 0o700')
                 finally:
+                    os.umask(prior_umask)
                     subprocess.run(['hdiutil', 'detach', data_dev], check=True)
             finally:
                 subprocess.run(['hdiutil', 'detach', os_dev], check=True)
