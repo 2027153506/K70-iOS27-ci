@@ -480,15 +480,57 @@ jobs:
                   if re.search(r'DeviceType|should_hactivate|dealwith_activation', ln, re.I):
                       print('\n'.join(olines[max(0, i-3):i+14]), flush=True)
               # try disassemble named symbols in macho
-              for sym in ('_dealwith_activation', 'dealwith_activation', '-[DeviceType should_hactivate]'):
+              for sym in ('-[DeviceType init]', '-[DeviceType should_hactivate]', '_use_hactivation',
+                          '_dealwith_activation', 'dealwith_activation'):
                   addr = next((sy['value'] for sy in m['syms'] if sy['name'] == sym and sy['value']), 0)
                   if addr:
-                      disassemble('MACHO_SYM_' + sym, addr, 260)
-                      annot_summary('MACHO_SYM_' + sym, addr, addr + 260*4)
+                      f0, f1 = func_range(addr)
+                      cnt = min(900, max(160, ((f1 or addr + 260*4) - addr)//4 + 8)) if f1 else 260
+                      print('SYMBOL %s addr=0x%x func_end=%s count=%d' % (sym, addr, hex(f1) if f1 else '?', cnt), flush=True)
+                      disassemble('MACHO_SYM_' + sym, addr, cnt)
+                      annot_summary('MACHO_SYM_' + sym, addr, addr + cnt*4)
               # DSC attempts
               dsc = sysos_mount / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
               dsc_cache = str(Path(os.environ['RUNNER_TEMP']) / 'dsc.a2s')
               dsc_img = '/System/Library/PrivateFrameworks/MobileActivation.framework/MobileActivation'
+              print('=== DSC string search for AP Ticket ===', flush=True)
+              r = subprocess.run([ipsw, 'dyld', 'str', str(dsc), 'Unable to populate AP Ticket',
+                                  'AMFDRDataApTicketPopulate: Unable to read AP Ticket'], capture_output=True, text=True, timeout=300)
+              print('dyld str rc=%d' % r.returncode, flush=True)
+              print((r.stdout or r.stderr)[:30000], flush=True)
+              r = subprocess.run([ipsw, 'dyld', 'image', str(dsc)], capture_output=True, text=True, timeout=300)
+              imglist = (r.stdout or r.stderr).splitlines()
+              (work / 'dsc-images.txt').write_text('\n'.join(imglist), encoding='utf-8')
+              print('dyld image rc=%d lines=%d' % (r.returncode, len(imglist)), flush=True)
+              for ln in imglist:
+                  if re.search(r'FDR|MobileActivation|MobileGestalt', ln, re.I):
+                      print('  IMG', ln[:240], flush=True)
+              cand_libs = [dsc_img, '/usr/lib/libFDR.dylib', '/System/Library/PrivateFrameworks/FDR.framework/FDR',
+                           '/usr/lib/libMobileGestalt.dylib']
+              for lib in cand_libs:
+                  print('--- DSC macho inspect %s ---' % lib, flush=True)
+                  rr = subprocess.run([ipsw, 'dyld', 'macho', str(dsc), lib, '--strings', '--symbols'],
+                                      capture_output=True, text=True, timeout=300)
+                  mtxt = (rr.stdout or rr.stderr)
+                  print('macho rc=%d len=%d' % (rr.returncode, len(mtxt)), flush=True)
+                  mhits = [ln for ln in mtxt.splitlines() if re.search(r'populate AP Ticket|AP Ticket|ApTicket|hactivate|DeviceType|dealwith_activation', ln)]
+                  print('  matching strings/symbols (%d):' % len(mhits), flush=True)
+                  for ln in mhits[:120]:
+                      print('   ', ln[:240], flush=True)
+                  has_ticket = ('AP Ticket' in mtxt or 'ApTicketPopulate' in mtxt or 'Unable to populate' in mtxt)
+                  if has_ticket or lib == dsc_img:
+                      print('  disassembling image %s ...' % lib, flush=True)
+                      rd = subprocess.run([ipsw, 'dyld', 'disass', str(dsc), '--image', lib, '--cache', dsc_cache, '--demangle'],
+                                          capture_output=True, text=True, timeout=600)
+                      dtxt = (rd.stdout or rd.stderr)
+                      (work / ('dis-' + re.sub(r'[^A-Za-z0-9]+', '_', lib) + '.txt')).write_text(dtxt, encoding='utf-8')
+                      dl = dtxt.splitlines()
+                      print('  disass rc=%d lines=%d' % (rd.returncode, len(dl)), flush=True)
+                      hits = [i for i, ln in enumerate(dl) if re.search(r'AP Ticket|ApTicketPopulate|Unable to populate', ln)]
+                      print('  disass AP Ticket lines:', [(i, dl[i][:200]) for i in hits[:10]], flush=True)
+                      for idx in hits[:4]:
+                          print('--- CONTEXT around line %d ---' % idx, flush=True)
+                          print('\n'.join(dl[max(0, idx-25):min(len(dl), idx+280)]), flush=True)
               for sym in ('-[DeviceType should_hactivate]', 'dealwith_activation', '_dealwith_activation'):
                   print('--- DSC disass symbol %s (image %s) ---' % (sym, dsc_img), flush=True)
                   r = subprocess.run([ipsw, 'dyld', 'disass', str(dsc), '--cache', dsc_cache, '--symbol', sym,
@@ -569,7 +611,7 @@ jobs:
                       print(' ', ln, flush=True)
               # owner summary
               from collections import Counter
-              owners = Counter('%d:%d' % (uid, gid) for _, uid, gid, _ in rows if mode != 'ERR')
+              owners = Counter('%d:%d' % (uid, gid) for _md, uid, gid, _ in rows if _md != 'ERR')
               print('owner distribution top:', owners.most_common(15), flush=True)
               # stat of mount options
               rc, mnt = run(['mount'])
