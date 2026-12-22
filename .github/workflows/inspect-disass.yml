@@ -1,0 +1,130 @@
+name: inspect-sblockdown-disass
+
+# Read-only: disassemble SpringBoard -[SBLockdownManager _setupActivationState] and lockdownState
+# from the main 24A446 dyld_shared_cache_arm64e.
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout build tree with inspection tools
+        uses: actions/checkout@v4
+        with:
+          ref: adapt-3180
+
+      - name: Clone pinned IPSW scripts and policies
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/min-deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          want = {'UniXNU-ios', 'UniXNU-fuxi'}
+          for d in lock['dependencies']:
+              name = d['dir'].split('/')[-1]
+              if name in want:
+                  print(name, d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            target="src/$dir"
+            git clone --no-checkout --filter=blob:none "$url" "$target"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "fetch attempt $attempt failed: $dir"; sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/min-deps.tsv"
+          test -f src/UniXNU-ios/scripts/unixnu/ipsw.py
+          test -f src/UniXNU-fuxi/scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json
+
+      - name: Prepare venv, ipsw CLI and fetch verified 24A446 volumes
+        run: |
+          set -euo pipefail
+          python3 -m venv tools/env
+          mkdir -p cache tools/env/ios-tools reports build/iphone-volumes
+          url="https://github.com/blacktop/ipsw/releases/download/v3.1.761/ipsw_3.1.761_macOS_arm64.tar.gz"
+          curl -fsSL --retry 5 --max-time 600 -o "cache/ipsw_3.1.761_macOS_arm64.tar.gz" "$url"
+          got=$(shasum -a 256 cache/ipsw_3.1.761_macOS_arm64.tar.gz | cut -d' ' -f1)
+          test "$got" = 5c2b714ac5dbb3f9487402766626a59304aa101d65c4ed1ded908f15bd55f816
+          tar -xzf cache/ipsw_3.1.761_macOS_arm64.tar.gz -C tools/env/ios-tools ipsw
+          chmod +x tools/env/ios-tools/ipsw
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
+          ./bin/host python tools/iphone_volumes.py 2>&1 | tail -30
+
+      - name: Disassemble SBLockdownManager activation setup
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee reports/inspect-disass-24A446.txt
+          import plistlib, subprocess
+          from pathlib import Path
+          root = Path.cwd()
+          base = root / 'build/iphone-volumes/ipsw/24A446'
+          ipsw = str(root / 'tools/env/ios-tools/ipsw')
+
+          def attach(path):
+              last = ''
+              for extra in ([], ['-imagekey', 'diskimage-class=CRawDiskImage']):
+                  r = subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck',
+                                      *extra, '-plist', str(path)], capture_output=True, text=True)
+                  if r.returncode == 0:
+                      return plistlib.loads(r.stdout.encode('utf-8'))
+                  last = r.stderr
+              raise SystemExit('attach failed: ' + last[-500:])
+
+          sysos = None
+          for img in sorted((p for p in base.glob('*.dmg') if p.is_file()), key=lambda p: p.stat().st_size):
+              att = attach(img)
+              ents = att.get('system-entities', [])
+              mp = next((Path(e['mount-point']) for e in ents if e.get('mount-point')), None)
+              whole = next((e['dev-entry'] for e in ents
+                            if e.get('dev-entry', '').startswith('/dev/disk') and e['dev-entry'].count('s') == 1), None)
+              try:
+                  if mp and (mp / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e').is_file():
+                      sysos = img
+                      print('main dyld cache volume:', img.name, mp, flush=True)
+              finally:
+                  if whole:
+                      subprocess.run(['hdiutil', 'detach', whole, '-force'], check=False)
+          assert sysos is not None, 'SystemOS volume not found'
+          att = attach(sysos)
+          ents = att.get('system-entities', [])
+          mp = next(Path(e['mount-point']) for e in ents if e.get('mount-point') and Path(e['mount-point']).is_dir())
+          whole = next(e['dev-entry'] for e in ents
+                       if e.get('dev-entry', '').startswith('/dev/disk') and e['dev-entry'].count('s') == 1)
+          try:
+              dsc = mp / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
+              print('dsc:', dsc, dsc.stat().st_size, flush=True)
+              cmds = [
+                  [ipsw, 'dyld', 'a2s', str(dsc), '0x224dca62c', '-i', '-d'],
+                  [ipsw, 'dyld', 'a2s', str(dsc), '0x224dca79c', '-i', '-d'],
+                  [ipsw, 'dyld', 'disass', str(dsc), '--symbol', '-[SBLockdownManager _setupActivationState]',
+                   '--symbol-image', 'SpringBoard', '--demangle'],
+                  [ipsw, 'dyld', 'disass', str(dsc), '--vaddr', '0x224dca5f0', '--demangle', '--count', '320'],
+                  [ipsw, 'dyld', 'disass', str(dsc), '--symbol', '-[SBLockdownManager lockdownState]',
+                   '--symbol-image', 'SpringBoard', '--demangle'],
+                  [ipsw, 'dyld', 'disass', str(dsc), '--vaddr', '0x224dca778', '--demangle', '--count', '120'],
+              ]
+              for cmd in cmds:
+                  print('=== RUN', ' '.join(cmd), flush=True)
+                  r = subprocess.run(cmd, capture_output=True, text=True)
+                  print('rc=%d' % r.returncode, flush=True)
+                  print((r.stdout or r.stderr)[:120000], flush=True)
+          finally:
+              subprocess.run(['hdiutil', 'detach', whole, '-force'], check=False)
+          print('DONE disass', flush=True)
+          PY
+
+      - name: Upload disassembly result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspect-sblockdown-disass
+          path: reports/inspect-disass-24A446.txt
+          retention-days: 14
