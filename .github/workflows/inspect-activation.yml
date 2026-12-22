@@ -459,7 +459,7 @@ jobs:
                   f0, f1 = func_range(main_start)
                   if f0 is None:
                       f0, f1 = main_start, main_start + 600*4
-                  count = min(1200, max(200, (f1 - f0)//4 + 8)) if f1 > f0 else 600
+                  count = min(2000, max(200, (f1 - f0)//4 + 8)) if f1 > f0 else 600
                   print('main_start=0x%x func_range=0x%x..0x%x count=%d' % (main_start, f0, f1, count), flush=True)
                   disassemble('MAIN', f0, count)
                   annot_summary('MAIN', f0, f0 + count*4)
