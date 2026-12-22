@@ -1,8 +1,12 @@
 name: inspect-mobileactivation-24a446
 
-# Read-only inspection on macOS:
-#  - com.apple.mobileactivationd launchd plist + binary/entitlements
-#  - SBLockdownManager _setupActivationState disassembly from the main 24A446 dyld cache
+# Cloud-only, read-only inspection of the 24A446 v57ap volumes:
+#  1) mobileactivationd xrefs/disassembly for "Unable to populate AP Ticket", _main,
+#     -[DeviceType should_hactivate], dealwith_activation
+#  2) otool -L, __mod_init_func / __init_offsets, section/startup facts
+#  3) sandbox profile / embedded strings related to mobileactivationd
+#  4) authoritative OS.raw /private/var directory ownership table (owners on)
+#  5) LaunchDaemons plists: mobilegestalthelper, dasd, ScreenTimeAgent
 on:
   workflow_dispatch:
 
@@ -11,7 +15,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - name: Checkout build tree with inspection tools
+      - name: Checkout build tree with IPSW tools
         uses: actions/checkout@v4
         with:
           ref: adapt-3180
@@ -59,113 +63,558 @@ jobs:
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
           ./bin/host python tools/iphone_volumes.py 2>&1 | tail -30
 
-      - name: Inspect mobileactivationd and SBLockdownManager
+      - name: Inspect mobileactivationd and 24A446 volumes
         run: |
           set -euo pipefail
           python3 - <<'PY' 2>&1 | tee reports/inspect-activation-24A446.txt
-          import os, plistlib, re, subprocess
+          import bisect, hashlib, os, plistlib, re, shutil, stat, struct, subprocess, sys
           from pathlib import Path
+
           root = Path.cwd()
           base = root / 'build/iphone-volumes/ipsw/24A446'
+          reports = root / 'reports'
+          reports.mkdir(exist_ok=True)
+          work = Path(os.environ['RUNNER_TEMP']) / 'mobfull'
+          work.mkdir(parents=True, exist_ok=True)
           ipsw = str(root / 'tools/env/ios-tools/ipsw')
-          dmgs = sorted((p for p in base.glob('*.dmg') if p.is_file()), key=lambda p: p.stat().st_size)
-          print('dmgs:', [(p.name, p.stat().st_size) for p in dmgs], flush=True)
 
-          def attach(path):
+          def run(cmd, timeout=180, binary=False):
+              r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+              if binary:
+                  return r.returncode, r.stdout, r.stderr.decode('utf-8', 'replace')
+              return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace')
+
+          def attach(path, owners=False):
               last = ''
               for extra in ([], ['-imagekey', 'diskimage-class=CRawDiskImage']):
-                  r = subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck',
-                                      *extra, '-plist', str(path)], capture_output=True, text=True)
+                  cmd = ['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck']
+                  if owners:
+                      cmd += ['-owners', 'on']
+                  cmd += extra + ['-plist', str(path)]
+                  r = subprocess.run(cmd, capture_output=True, text=True)
                   if r.returncode == 0:
                       return plistlib.loads(r.stdout.encode('utf-8'))
                   last = r.stderr
-              raise SystemExit('attach failed: ' + last[-500:])
+              raise SystemExit('attach failed %s: %s' % (path, last[-400:]))
 
-          dsc_main = None
-          seen = set()
+          os_mount = sysos_mount = None
+          mounted = []
+          dmgs = sorted((p for p in base.glob('*.dmg') if p.is_file()), key=lambda p: p.stat().st_size)
+          print('decrypted images:', [(p.name, p.stat().st_size) for p in dmgs], flush=True)
           for img in dmgs:
-              att = attach(img)
+              att = attach(img, owners=True)
               ents = att.get('system-entities', [])
               mp = next((Path(e['mount-point']) for e in ents if e.get('mount-point')), None)
               whole = next((e['dev-entry'] for e in ents
                             if e.get('dev-entry', '').startswith('/dev/disk') and e['dev-entry'].count('s') == 1), None)
-              if mp is None:
-                  print('no mount point for', img.name, flush=True)
-                  continue
-              try:
-                  print('=== mounted', img.name, 'at', mp, flush=True)
-                  cand = mp / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
-                  if dsc_main is None and cand.is_file():
-                      dsc_main = cand
-                  hits = []
-                  for rel in ('System/Library/LaunchDaemons/com.apple.mobileactivationd.plist',
-                              'System/Library/LaunchDaemons/com.apple.mobileactivation.activationd.plist',
-                              'usr/libexec/mobileactivationd',
-                              'usr/libexec/mobileactivationd.bundle/mobileactivationd',
-                              'System/Library/PrivateFrameworks/MobileActivation.framework'):
-                      p = mp / rel
-                      if p.exists():
-                          hits.append(p)
-                  for sub in ('System/Library/LaunchDaemons', 'usr/libexec'):
-                      d = mp / sub
-                      if d.is_dir():
-                          for p in sorted(d.glob('*mobileactivation*')):
-                              if p not in hits:
-                                  hits.append(p)
-                  for p in hits:
-                      key = str(p.relative_to(mp))
-                      print('FOUND', p, 'size', p.stat().st_size if p.is_file() else 'dir', flush=True)
-                      if p in seen:
-                          continue
-                      seen.add(p)
-                      if p.name.endswith('.plist') and p.is_file():
-                          data = p.read_bytes()
-                          print('=== plist file', p, 'bytes', len(data), flush=True)
-                          try:
-                              parsed = plistlib.loads(data)
-                              print('PARSED PLIST:', flush=True)
-                              print(plistlib.dumps(parsed, fmt=plistlib.FMT_XML).decode('utf-8', 'replace')[:30000], flush=True)
-                          except Exception as exc:
-                              print('raw plist (parse failed %r):' % (exc,), data[:10000].decode('utf-8', 'replace'), flush=True)
-                      elif p.is_file() and p.stat().st_size > 1000:
-                          print('=== binary', p, flush=True)
-                          print(subprocess.run(['file', str(p)], capture_output=True, text=True).stdout, flush=True)
-                          r = subprocess.run(['codesign', '-d', '--entitlements', '-', '--verbose=4', str(p)],
-                                             capture_output=True, text=True)
-                          print('codesign rc=%d' % r.returncode, (r.stdout + r.stderr)[:6000], flush=True)
-                          r = subprocess.run(['strings', '-a', str(p)], capture_output=True, text=True)
-                          keys = [ln for ln in r.stdout.splitlines()
-                                  if any(k in ln.lower() for k in ('mobileactivation', 'madgate', 'activation', 'launchd', 'ticket', 'fairplay', 'container', 'sandbox'))]
-                          print('selected strings:', '\n'.join(keys[:120]), flush=True)
-              finally:
-                  if whole:
-                      subprocess.run(['hdiutil', 'detach', whole, '-force'], check=False)
+              if mp and (mp / 'usr/libexec/mobileactivationd').is_file():
+                  os_mount = mp
+                  print('OS mount (owners on):', mp, flush=True)
+              elif mp and (mp / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e').is_file():
+                  sysos_mount = mp
+                  print('SystemOS mount:', mp, flush=True)
+              if whole:
+                  mounted.append(whole)
+              if os_mount and sysos_mount:
+                  break
+          assert os_mount and sysos_mount, 'OS/SystemOS mounts not found'
 
-          if dsc_main is None:
-              raise SystemExit('main dyld cache not found')
-          print('=== main dsc', dsc_main, flush=True)
-          cmds = [
-              [ipsw, 'dyld', 'a2s', str(dsc_main), '0x224dca62c', '-i', '-d'],
-              [ipsw, 'dyld', 'a2s', str(dsc_main), '0x224dca79c', '-i', '-d'],
-              [ipsw, 'dyld', 'disass', str(dsc_main), '--image', 'SpringBoard',
-               '--symbol', '-[SBLockdownManager _setupActivationState]', '--demangle'],
-              [ipsw, 'dyld', 'disass', str(dsc_main), '--vaddr', '0x224dca5f0', '--demangle', '--count', '260'],
-              [ipsw, 'dyld', 'disass', str(dsc_main), '--image', 'SpringBoard',
-               '--symbol', '-[SBLockdownManager lockdownState]', '--demangle'],
-              [ipsw, 'dyld', 'disass', str(dsc_main), '--vaddr', '0x224dca778', '--demangle', '--count', '80'],
-          ]
-          for cmd in cmds:
-              print('=== RUN', ' '.join(cmd), flush=True)
-              r = subprocess.run(cmd, capture_output=True, text=True)
-              print('rc=%d' % r.returncode, flush=True)
-              print((r.stdout or r.stderr)[:80000], flush=True)
-          print('DONE inspect', flush=True)
+          try:
+              mob_src = os_mount / 'usr/libexec/mobileactivationd'
+              data = mob_src.read_bytes()
+              mob = work / 'mobileactivationd'
+              mob.write_bytes(data)
+              print('\n================ 0. BINARY ================', flush=True)
+              print('mobileactivationd bytes=%d sha256=%s' % (len(data), hashlib.sha256(data).hexdigest()), flush=True)
+              rc, out = run(['file', str(mob)])
+              print(out.strip(), flush=True)
+
+              def parse_macho(b):
+                  assert b[:4] == b'\xcf\xfa\xed\xfe', 'not Mach-O 64'
+                  cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved = struct.unpack_from('<IIIIIII', b, 4)
+                  segs, sects = [], []
+                  symtab = fstarts = entryoff = None
+                  off = 32
+                  for _ in range(ncmds):
+                      cmd = struct.unpack_from('<I', b, off)[0]
+                      cmdsize = struct.unpack_from('<I', b, off + 4)[0]
+                      if cmd == 0x19:
+                          seg = b[off+8:off+24].rstrip(b'\0').decode('utf-8', 'replace')
+                          vmaddr, vmsize, fileoff, filesize = struct.unpack_from('<QQQQ', b, off+24)
+                          maxprot, initprot, nsects, sflags = struct.unpack_from('<IIII', b, off+56)
+                          segs.append(dict(seg=seg, vmaddr=vmaddr, vmsize=vmsize, fileoff=fileoff, filesize=filesize,
+                                           maxprot=maxprot, initprot=initprot, flags=sflags))
+                          p = off + 72
+                          for _ in range(nsects):
+                              sn = b[p:p+16].rstrip(b'\0').decode('utf-8', 'replace')
+                              sg = b[p+16:p+32].rstrip(b'\0').decode('utf-8', 'replace')
+                              addr, size, foff = struct.unpack_from('<QQI', b, p+32)
+                              sf = struct.unpack_from('<I', b, p+64)[0]
+                              sects.append(dict(seg=sg, sect=sn, addr=addr, size=size, offset=foff, flags=sf))
+                              p += 80
+                      elif cmd == 0x2:
+                          symtab = struct.unpack_from('<IIII', b, off+8)
+                      elif cmd == 0x26:
+                          fstarts = struct.unpack_from('<II', b, off+8)
+                      elif cmd == 0x80000028:
+                          entryoff = struct.unpack_from('<Q', b, off+8)[0]
+                      off += cmdsize
+                  text_vm = next((s['vmaddr'] for s in segs if s['seg'] == '__TEXT'), None)
+                  entry_va = (text_vm + entryoff) if (entryoff is not None and text_vm is not None) else None
+                  funcs = []
+                  if fstarts and text_vm is not None:
+                      p, end, cur = fstarts[0], fstarts[0] + fstarts[1], text_vm
+                      while p < end:
+                          val = 0; shift = 0
+                          while p < end:
+                              byte = b[p]; p += 1
+                              val |= (byte & 0x7f) << shift
+                              if not (byte & 0x80):
+                                  break
+                              shift += 7
+                          if val == 0:
+                              break
+                          cur += val
+                          funcs.append(cur)
+                  syms = []
+                  if symtab:
+                      symoff, nsyms, stroff, strsize = symtab
+                      strtab = b[stroff:stroff+strsize]
+                      for i in range(nsyms):
+                          n_strx, n_type, n_sect, n_desc, n_value = struct.unpack_from('<IBBHQ', b, symoff + i * 16)
+                          if n_strx < len(strtab):
+                              end0 = strtab.find(b'\0', n_strx)
+                              name = strtab[n_strx:end0 if end0 >= 0 else None].decode('utf-8', 'replace')
+                          else:
+                              name = ''
+                          syms.append(dict(name=name, type=n_type, sect=n_sect, value=n_value))
+                  return dict(cputype=cputype, filetype=filetype, ncmds=ncmds, flags=flags, segs=segs, sects=sects,
+                              symtab=symtab, fstarts=fstarts, entryoff=entryoff, entry_va=entry_va,
+                              funcs=sorted(set(funcs)), syms=syms, text_vm=text_vm)
+
+              m = parse_macho(data)
+              print('cputype=0x%x filetype=%d flags=0x%x entryoff=%s entry_va=%s' % (
+                  m['cputype'], m['filetype'], m['flags'], hex(m['entryoff']) if m['entryoff'] is not None else None,
+                  hex(m['entry_va']) if m['entry_va'] else None), flush=True)
+              print('segments:', [(s['seg'], hex(s['vmaddr']), hex(s['vmsize']), hex(s['fileoff']), hex(s['filesize'])) for s in m['segs']], flush=True)
+              print('sections:', [(s['seg'], s['sect'], hex(s['addr']), hex(s['size']), hex(s['offset']), hex(s['flags'])) for s in m['sects']], flush=True)
+              print('LC_FUNCTION_STARTS:', m['fstarts'], 'parsed functions:', len(m['funcs']), flush=True)
+              sym_by_addr = {}
+              for sy in m['syms']:
+                  if sy['value']:
+                      sym_by_addr.setdefault(sy['value'], sy['name'])
+
+              def sym_at(a):
+                  if a in sym_by_addr:
+                      return sym_by_addr[a]
+                  if m['funcs']:
+                      i = bisect.bisect_right(m['funcs'], a) - 1
+                      if i >= 0 and a - m['funcs'][i] < 0x4000:
+                          f = m['funcs'][i]
+                          return sym_by_addr.get(f, '')
+                  return ''
+
+              def func_range(a):
+                  if not m['funcs']:
+                      return None, None
+                  i = bisect.bisect_right(m['funcs'], a) - 1
+                  if i < 0:
+                      return None, None
+                  return m['funcs'][i], (m['funcs'][i+1] if i+1 < len(m['funcs']) else m['funcs'][i] + 0x400)
+
+              # 1. otool -L, otool -l, nm
+              print('\n================ 1. DEPENDENCIES / SECTIONS ================', flush=True)
+              rc, out = run(['otool', '-L', str(mob)])
+              print('--- otool -L ---\n' + out.rstrip(), flush=True)
+              rc, out = run(['otool', '-l', str(mob)])
+              (work / 'otool-l.txt').write_text(out, encoding='utf-8')
+              print('--- otool -l saved, key load commands ---', flush=True)
+              for ln in out.splitlines():
+                  if any(k in ln for k in ('cmd LC_', 'segname ', 'sectname ', 'vmaddr ', 'vmsize ', 'fileoff ', 'filesize ', 'nsects ', 'flags ', 'name ')):
+                      print(ln, flush=True)
+              for segname, sectname in (('__DATA_CONST', '__mod_init_func'), ('__DATA', '__init_offsets'),
+                                        ('__DATA_CONST', '__objc_classlist'), ('__DATA', '__objc_selrefs')):
+                  sec = next((s for s in m['sects'] if s['seg'] == segname and s['sect'] == sectname), None)
+                  print('--- section %s,%s: %s ---' % (segname, sectname, sec), flush=True)
+                  if not sec or not sec['size']:
+                      continue
+                  rc, out = run(['otool', '-s', segname, sectname, str(mob)])
+                  print(out.rstrip(), flush=True)
+                  blob = data[sec['offset']:sec['offset'] + sec['size']]
+                  if 'func' in sectname:
+                      vals = struct.unpack_from('<%dQ' % (len(blob)//8), blob, 0) if len(blob) % 8 == 0 else ()
+                      for i, v in enumerate(vals):
+                          print('  entry[%d] @0x%x = 0x%x %s' % (i, sec['addr'] + i*8, v, sym_at(v) if v else ''), flush=True)
+                  elif 'offsets' in sectname:
+                      vals = struct.unpack_from('<%dI' % (len(blob)//4), blob, 0) if len(blob) % 4 == 0 else ()
+                      print('  init offsets dwords:', [hex(v) for v in vals], flush=True)
+                      for v in vals[:64]:
+                          for cand in (m['text_vm'] + v, m['text_vm'] + v * 4):
+                              if m['funcs'] and cand in m['funcs']:
+                                  print('    offset %#x -> func 0x%x %s' % (v, cand, sym_at(cand)), flush=True)
+              rc, out = run(['nm', '-an', str(mob)])
+              (work / 'nm.txt').write_text(out, encoding='utf-8')
+              print('--- nm -an (filtered key symbols) ---', flush=True)
+              for ln in out.splitlines():
+                  if re.search(r'main|dealwith_activation|hactivate|DeviceType|AMFDRData|Ticket|abort|os_crash|trap', ln, re.I):
+                      print(ln, flush=True)
+              print('--- nm -an first 40 lines ---', flush=True)
+              print('\n'.join(out.splitlines()[:40]), flush=True)
+
+              # cstrings and code sections
+              cstrings = []
+              for s in m['sects']:
+                  if s['sect'] in ('__cstring',) and s['size']:
+                      blob = data[s['offset']:s['offset'] + s['size']]
+                      for mm in re.finditer(rb'[\x20-\x7e]{4,}\x00', blob):
+                          cstrings.append((s['addr'] + mm.start(), mm.group()[:-1].decode('latin1')))
+              cstrings.sort()
+              cstr_by_addr = {a: txt for a, txt in cstrings}
+              cstr_addrs = [a for a, _ in cstrings]
+              code_sects = [s for s in m['sects'] if 'text' in s['sect'].lower() and s['size'] and s['offset']]
+              print('cstrings=%d code_sections=%s' % (len(cstrings), [(s['seg'], s['sect']) for s in code_sects]), flush=True)
+
+              def off2va(o):
+                  for s in m['sects']:
+                      if s['size'] and s['offset'] <= o < s['offset'] + s['size']:
+                          return s['addr'] + (o - s['offset']), s
+                  for s in m['segs']:
+                      if s['filesize'] and s['fileoff'] <= o < s['fileoff'] + s['filesize']:
+                          return s['vmaddr'] + (o - s['fileoff']), None
+                  return None, None
+
+              # precompute xrefs for all cstrings? Too many; scan for selected targets later.
+              def scan_refs(target):
+                  hits = []
+                  for s in code_sects:
+                      blob = data[s['offset']:s['offset'] + s['size']]
+                      n = len(blob) // 4
+                      words = struct.unpack_from('<%dI' % n, blob, 0)
+                      for i, w in enumerate(words):
+                          if (w & 0x9F000000) != 0x90000000:
+                              continue
+                          rd = w & 31
+                          imm = ((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)
+                          if imm & (1 << 20):
+                              imm -= 1 << 21
+                          pc = s['addr'] + i * 4
+                          page = (pc & ~0xFFF) + (imm << 12)
+                          for k in range(1, 10):
+                              if i + k >= n:
+                                  break
+                              w2 = words[i + k]
+                              if (w2 & 0xFF800000) == 0x91000000:
+                                  rn = (w2 >> 5) & 31; sh = (w2 >> 22) & 3; imm12 = (w2 >> 10) & 0xFFF
+                                  if rn == rd and sh in (0, 1) and page + (imm12 << (12 if sh else 0)) == target:
+                                      hits.append((pc, 'add', s['sect']))
+                              elif (w2 & 0xFFC00000) == 0xF9400000:
+                                  rn = (w2 >> 5) & 31; imm12 = (w2 >> 10) & 0xFFF
+                                  if rn == rd and page + (imm12 << 3) == target:
+                                      hits.append((pc, 'ldr', s['sect']))
+                  return hits
+
+              def brks_in(a, b):
+                  out = []
+                  for s in code_sects:
+                      if s['addr'] + s['size'] <= a or s['addr'] >= b:
+                          continue
+                      blob = data[s['offset']:s['offset'] + s['size']]
+                      n = len(blob) // 4
+                      words = struct.unpack_from('<%dI' % n, blob, 0)
+                      for i, w in enumerate(words):
+                          pc = s['addr'] + i * 4
+                          if a <= pc < b and (w & 0xFFE0001F) == 0xD4200000:
+                              out.append((pc, (w >> 5) & 0xFFFF))
+                  return out
+
+              def bl_calls_in(a, b):
+                  out = []
+                  for s in code_sects:
+                      if s['addr'] + s['size'] <= a or s['addr'] >= b:
+                          continue
+                      blob = data[s['offset']:s['offset'] + s['size']]
+                      n = len(blob) // 4
+                      words = struct.unpack_from('<%dI' % n, blob, 0)
+                      for i, w in enumerate(words):
+                          pc = s['addr'] + i * 4
+                          if not (a <= pc < b):
+                              continue
+                          if (w & 0xFC000000) == 0x94000000:
+                              imm = w & 0x03FFFFFF
+                              if imm & (1 << 25):
+                                  imm -= 1 << 26
+                              tgt = pc + (imm << 2)
+                              out.append((pc, tgt, sym_at(tgt)))
+                          elif (w & 0xFFFFFC1F) == 0xD63F0000:  # blr xN
+                              out.append((pc, None, 'blr'))
+                  return out
+
+              def annot_summary(label, a, b):
+                  print('--- ANNOTATIONS %s [0x%x, 0x%x) ---' % (label, a, b), flush=True)
+                  refs = []
+                  for s in code_sects:
+                      if s['addr'] + s['size'] <= a or s['addr'] >= b:
+                          continue
+                      blob = data[s['offset']:s['offset'] + s['size']]
+                      n = len(blob) // 4
+                      words = struct.unpack_from('<%dI' % n, blob, 0)
+                      for i, w in enumerate(words):
+                          pc = s['addr'] + i * 4
+                          if not (a <= pc < b) or (w & 0x9F000000) != 0x90000000:
+                              continue
+                          rd = w & 31
+                          imm = ((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)
+                          if imm & (1 << 20):
+                              imm -= 1 << 21
+                          page = (pc & ~0xFFF) + (imm << 12)
+                          for k in range(1, 10):
+                              if i + k >= n:
+                                  break
+                              w2 = words[i + k]
+                              val = None
+                              if (w2 & 0xFF800000) == 0x91000000:
+                                  rn = (w2 >> 5) & 31; sh = (w2 >> 22) & 3; imm12 = (w2 >> 10) & 0xFFF
+                                  if rn == rd and sh in (0, 1):
+                                      val = page + (imm12 << (12 if sh else 0))
+                              elif (w2 & 0xFFC00000) == 0xF9400000:
+                                  rn = (w2 >> 5) & 31; imm12 = (w2 >> 10) & 0xFFF
+                                  if rn == rd:
+                                      val = page + (imm12 << 3)
+                              if val is not None:
+                                  txt = cstr_by_addr.get(val)
+                                  if txt:
+                                      refs.append((pc, val, txt))
+                  print('  string refs (%d):' % len(refs), flush=True)
+                  for pc, va, txt in refs:
+                      print('    0x%x -> 0x%x %r' % (pc, va, txt[:160]), flush=True)
+                  calls = bl_calls_in(a, b)
+                  print('  calls (%d):' % len(calls), flush=True)
+                  for pc, tgt, name in calls:
+                      print('    0x%x -> %s %s' % (pc, hex(tgt) if tgt else '?', name), flush=True)
+                  brks = brks_in(a, b)
+                  print('  brk (%d): %s' % (len(brks), [(hex(pc), imm) for pc, imm in brks]), flush=True)
+
+              def disassemble(label, start, count):
+                  print('--- DISASSEMBLY %s start=0x%x count=%d ---' % (label, start, count), flush=True)
+                  r = subprocess.run([ipsw, 'macho', 'disass', str(mob), '--vaddr', str(start), '--count', str(count),
+                                      '--demangle', '--cache', str(work / 'mob.a2s')], capture_output=True, text=True)
+                  print('rc=%d' % r.returncode, flush=True)
+                  print((r.stdout or r.stderr)[:150000], flush=True)
+
+              # 2. AP Ticket string xrefs
+              print('\n================ 2. AP TICKET XREFS ================', flush=True)
+              needles = (b'Unable to populate AP Ticket\x00', b'AMFDRDataApTicketPopulate: Unable to read AP Ticket\x00',
+                         b'Failed to retrieve activation state.\x00', b'Hactivation is enabled, short circuiting activation state to Activated.\x00')
+              xref_funcs = []
+              for needle in needles:
+                  occ = [mm.start() for mm in re.finditer(re.escape(needle), data)]
+                  print('STRING %r offsets=%s' % (needle[:-1].decode('latin1'), [hex(o) for o in occ]), flush=True)
+                  for o in occ:
+                      va, sec = off2va(o)
+                      print('  vmaddr=0x%x section=%s' % (va, sec['sect'] if sec else '?'), flush=True)
+                      idx = bisect.bisect_left(cstr_addrs, va)
+                      for j in range(max(0, idx-5), min(len(cstrings), idx+6)):
+                          mark = '>>' if cstrings[j][0] == va else '  '
+                          print('    %s 0x%x %r' % (mark, cstrings[j][0], cstrings[j][1][:150]), flush=True)
+                      hits = scan_refs(va)
+                      print('  xrefs:', [(hex(pc), kind) for pc, kind, _ in hits], flush=True)
+                      for pc, kind, sect in hits:
+                          f0, f1 = func_range(pc)
+                          print('    ref 0x%x in func 0x%x..0x%x %s' % (pc, f0 or 0, f1 or 0, sym_at(f0) if f0 else ''), flush=True)
+                          if f0:
+                              xref_funcs.append((f0, f1, pc, va))
+                              disassemble('FUNC_XREF_0x%x' % f0, f0, min(700, max(320, (f1 - f0)//4 + 8)))
+                              annot_summary('FUNC_XREF_0x%x' % f0, f0, f1)
+                              disassemble('AFTER_REF_0x%x' % pc, pc, 260)
+                              annot_summary('AFTER_REF_0x%x' % pc, pc, pc + 260*4)
+              # callers of xref function
+              print('\n--- CALLERS of AP Ticket xref functions ---', flush=True)
+              for f0, f1, pc, va in sorted(set(xref_funcs)):
+                  callers = []
+                  for s in code_sects:
+                      blob = data[s['offset']:s['offset'] + s['size']]
+                      n = len(blob) // 4
+                      words = struct.unpack_from('<%dI' % n, blob, 0)
+                      for i, w in enumerate(words):
+                          if (w & 0xFC000000) != 0x94000000:
+                              continue
+                          imm = w & 0x03FFFFFF
+                          if imm & (1 << 25):
+                              imm -= 1 << 26
+                          cpc = s['addr'] + i * 4
+                          if cpc + (imm << 2) == f0:
+                              cf0, cf1 = func_range(cpc)
+                              callers.append((cpc, cf0, cf1))
+                  print('  func 0x%x callers: %s' % (f0, [(hex(c), hex(a) if a else '?', hex(b) if b else '?') for c, a, b in callers]), flush=True)
+                  for cpc, cf0, cf1 in callers[:3]:
+                      if cf0:
+                          annot_summary('CALLER_FUNC_0x%x' % cf0, cf0, cf1)
+
+              # 3. _main
+              print('\n================ 3. _main ================', flush=True)
+              main_syms = [sy for sy in m['syms'] if sy['name'] in ('_main', 'main') and sy['value']]
+              print('symbols named _main/main:', [(sy['name'], hex(sy['value'])) for sy in main_syms], flush=True)
+              main_start = main_syms[0]['value'] if main_syms else m['entry_va']
+              if main_start:
+                  f0, f1 = func_range(main_start)
+                  if f0 is None:
+                      f0, f1 = main_start, main_start + 600*4
+                  count = min(1200, max(200, (f1 - f0)//4 + 8)) if f1 > f0 else 600
+                  print('main_start=0x%x func_range=0x%x..0x%x count=%d' % (main_start, f0, f1, count), flush=True)
+                  disassemble('MAIN', f0, count)
+                  annot_summary('MAIN', f0, f0 + count*4)
+
+              # 4. -[DeviceType should_hactivate] / dealwith_activation in binary and DSC
+              print('\n================ 4. HACTIVATION / DEALWITH ================', flush=True)
+              for name in ('should_hactivate', 'dealwith_activation'):
+                  occ = [mm.start() for mm in re.finditer(re.escape(name.encode()), data)]
+                  print('string %r occurrences in mobileactivationd: %s' % (name, [hex(o) for o in occ]), flush=True)
+                  for sy in m['syms']:
+                      if name in sy['name']:
+                          print('  sym', sy['name'], hex(sy['value']), flush=True)
+              rc, out = run(['otool', '-oV', str(mob)])
+              (work / 'otool-objc.txt').write_text(out, encoding='utf-8')
+              print('--- otool -oV matches (DeviceType/should_hactivate/dealwith_activation) ---', flush=True)
+              olines = out.splitlines()
+              for i, ln in enumerate(olines):
+                  if re.search(r'DeviceType|should_hactivate|dealwith_activation', ln, re.I):
+                      print('\n'.join(olines[max(0, i-3):i+14]), flush=True)
+              # try disassemble named symbols in macho
+              for sym in ('_dealwith_activation', 'dealwith_activation', '-[DeviceType should_hactivate]'):
+                  addr = next((sy['value'] for sy in m['syms'] if sy['name'] == sym and sy['value']), 0)
+                  if addr:
+                      disassemble('MACHO_SYM_' + sym, addr, 260)
+                      annot_summary('MACHO_SYM_' + sym, addr, addr + 260*4)
+              # DSC attempts
+              dsc = sysos_mount / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
+              dsc_cache = str(Path(os.environ['RUNNER_TEMP']) / 'dsc.a2s')
+              dsc_img = '/System/Library/PrivateFrameworks/MobileActivation.framework/MobileActivation'
+              for sym in ('-[DeviceType should_hactivate]', 'dealwith_activation', '_dealwith_activation'):
+                  print('--- DSC disass symbol %s (image %s) ---' % (sym, dsc_img), flush=True)
+                  r = subprocess.run([ipsw, 'dyld', 'disass', str(dsc), '--cache', dsc_cache, '--symbol', sym,
+                                      '--symbol-image', dsc_img, '--demangle', '--count', '260'],
+                                     capture_output=True, text=True)
+                  print('rc=%d' % r.returncode, flush=True)
+                  print((r.stdout or r.stderr)[:60000], flush=True)
+              # DSC a2s addresses for key strings? do a targeted symbol/string note
+              print('--- DSC image info for MobileActivation ---', flush=True)
+              r = subprocess.run([ipsw, 'dyld', 'image', str(dsc), dsc_img], capture_output=True, text=True)
+              txt = (r.stdout or r.stderr)
+              print('rc=%d len=%d' % (r.returncode, len(txt)), flush=True)
+              print(txt[:20000], flush=True)
+
+              # 5. Sandbox
+              print('\n================ 5. SANDBOX ================', flush=True)
+              for d in ('System/Library/Sandbox', 'System/Library/Sandbox/Profiles', 'usr/share/sandbox'):
+                  p = os_mount / d
+                  if p.is_dir():
+                      print('sandbox dir', p, 'exists entries:', sorted(x.name for x in p.iterdir())[:80], flush=True)
+              matches = []
+              for rootdir in ('System/Library/Sandbox', 'usr/share/sandbox', 'System/Library/PrivateFrameworks/MobileActivation.framework', 'System/Library/PrivateFrameworks/MobileActivation.framework/Resources'):
+                  basep = os_mount / rootdir
+                  if not basep.exists():
+                      continue
+                  for p in basep.rglob('*'):
+                      if not p.is_file():
+                          continue
+                      low = p.name.lower()
+                      try:
+                          sz = p.stat().st_size
+                      except OSError:
+                          continue
+                      if 'mobileactivation' in low:
+                          matches.append((p, 'name'))
+                      elif sz <= 2 * 1024 * 1024:
+                          try:
+                              if b'mobileactivationd' in p.read_bytes():
+                                  matches.append((p, 'content'))
+                          except Exception:
+                              pass
+              print('sandbox/mobileactivation files:', [(str(p), why, p.stat().st_size) for p, why in matches], flush=True)
+              for p, why in matches[:10]:
+                  if p.suffix in ('.sb', '.plist', '.txt', '') and p.stat().st_size < 200000:
+                      print('--- %s (%s) ---' % (p, why), flush=True)
+                      print(p.read_bytes().decode('utf-8', 'replace')[:20000], flush=True)
+              rc, sout = run(['strings', '-a', str(mob)])
+              ss = [ln for ln in sout.splitlines() if re.search(r'sandbox|container|seatbelt|/private/var|mobilegestalt|ap ticket|apticket|hactivation|fairplay|mobileactivation|no-container', ln, re.I)]
+              print('embedded strings matching sandbox/paths/etc (%d):' % len(ss), flush=True)
+              for ln in ss[:200]:
+                  print('  ', ln[:240], flush=True)
+
+              # 6. OS.raw /private/var authoritative dir ownership table
+              print('\n================ 6. OS PRIVATE/VAR DIR OWNERSHIP ================', flush=True)
+              os_var = os_mount / 'private/var'
+              print('mount path:', os_mount, 'private/var is_dir:', os_var.is_dir(), flush=True)
+              rows = []
+              st0 = os_var.lstat()
+              rows.append((stat.S_IMODE(st0.st_mode), st0.st_uid, st0.st_gid, str(os_var.relative_to(os_mount))))
+              for current, dirs, files in os.walk(os_var, followlinks=False):
+                  cp = Path(current)
+                  dirs[:] = [d for d in dirs if d != 'staged_system_apps' and not (cp / d).is_symlink()]
+                  for d in dirs:
+                      p = cp / d
+                      try:
+                          st = p.lstat()
+                      except OSError as exc:
+                          rows.append(('ERR', 0, 0, str(p.relative_to(os_mount)) + ' ' + repr(exc)))
+                          continue
+                      rows.append((stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid, str(p.relative_to(os_mount))))
+              rows.sort(key=lambda r: r[3])
+              lines = ['%04o %d:%d /%s' % (mode, uid, gid, path) for mode, uid, gid, path in rows if mode != 'ERR']
+              (reports / 'os-private-var-dirs-24A446.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+              print('OS /private/var directory count:', len(lines), 'saved reports/os-private-var-dirs-24A446.txt', flush=True)
+              key = re.compile(r'(buddy|db/(rmd|biome|knowledgegraphd|timed|analyticsd|fpsd|gpsd|modelmanagerd|nearbyd|mmaintenanced|coreml)|mobile/Library/(AddressBook|Cookies|Keyboard|Metadata|Safari|WebClips|Caches|Preferences)|mobile/Media|containers|systemgroup\.com\.apple\.mobilegestaltcache|keybags|/run|root/Library)')
+              for ln in lines:
+                  if key.search(ln):
+                      print(' ', ln, flush=True)
+              # owner summary
+              from collections import Counter
+              owners = Counter('%d:%d' % (uid, gid) for _, uid, gid, _ in rows if mode != 'ERR')
+              print('owner distribution top:', owners.most_common(15), flush=True)
+              # stat of mount options
+              rc, mnt = run(['mount'])
+              print('mount line:', [ln for ln in mnt.splitlines() if str(os_mount) in ln], flush=True)
+
+              # 7. LaunchDaemons plists
+              print('\n================ 7. LAUNCHD PLISTS ================', flush=True)
+              names = ('com.apple.mobilegestalthelper.plist', 'com.apple.dasd.plist', 'com.apple.ScreenTimeAgent.plist')
+              for nm in names:
+                  found = False
+                  for mntp, label in ((os_mount, 'OS'), (sysos_mount, 'SystemOS')):
+                      for sub in ('System/Library/LaunchDaemons', 'System/Library/LaunchAgents'):
+                          p = mntp / sub / nm
+                          if p.is_file():
+                              found = True
+                              print('--- %s found in %s %s ---' % (nm, label, sub), flush=True)
+                              raw = p.read_bytes()
+                              print('size=%d sha256=%s' % (len(raw), hashlib.sha256(raw).hexdigest()), flush=True)
+                              try:
+                                  pl = plistlib.loads(raw)
+                                  print(plistlib.dumps(pl, fmt=plistlib.FMT_XML).decode('utf-8', 'replace')[:30000], flush=True)
+                                  for k in ('Label', 'UserName', 'GroupName', 'ProgramArguments', 'MachServices', 'KeepAlive', 'RunAtLoad', 'SandboxProfile', 'POSIXSpawnType'):
+                                      if k in pl:
+                                          print('  KEY %s = %r' % (k, pl[k]), flush=True)
+                              except Exception as exc:
+                                  print('parse error', exc, 'raw:', raw[:4000], flush=True)
+                  if not found:
+                      print('--- %s NOT FOUND in OS/SystemOS LaunchDaemons/Agents ---' % nm, flush=True)
+                      for mntp, label in ((os_mount, 'OS'), (sysos_mount, 'SystemOS')):
+                          for sub in ('System/Library/LaunchDaemons', 'System/Library/LaunchAgents'):
+                              d = mntp / sub
+                              if d.is_dir():
+                                  hits = [x.name for x in d.iterdir() if any(k in x.name.lower() for k in ('mobilegestalt', 'dasd', 'screentime'))]
+                                  if hits:
+                                      print('  nearby in %s %s: %s' % (label, sub, sorted(hits)), flush=True)
+              print('\nDONE inspect-mobileactivation-24a446', flush=True)
+          finally:
+              for dev in mounted:
+                  subprocess.run(['hdiutil', 'detach', dev, '-force'], check=False)
           PY
 
-      - name: Upload inspection result
+      - name: Upload inspection reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: inspect-mobileactivation-24a446
-          path: reports/inspect-activation-24A446.txt
+          path: reports/
           retention-days: 14
