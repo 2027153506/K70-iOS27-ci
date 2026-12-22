@@ -1,0 +1,33 @@
+name: runner-queue-probe
+
+# Temporary: verify this standalone public repository can acquire GitHub-hosted
+# macOS runners, alongside a Linux control job.
+on:
+  workflow_dispatch:
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: echo "ubuntu $(uname -a)"
+
+  macos26:
+    runs-on: macos-26
+    timeout-minutes: 8
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          uname -m
+          ls -d /Applications/Xcode*.app
+
+  macoslatest:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          uname -m
+          ls -d /Applications/Xcode*.app

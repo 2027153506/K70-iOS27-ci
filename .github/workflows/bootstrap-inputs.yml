@@ -1,0 +1,54 @@
+name: k70-ios27-bootstrap-inputs
+
+# One-shot: rebuild the three pinned workflow artifacts in this repository from
+# the public inputs-archive release (seed, board, verified k70-fix-d4 addon).
+on:
+  workflow_dispatch:
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download and verify archived inputs
+        run: |
+          set -euo pipefail
+          base="https://github.com/${{ github.repository }}/releases/download/inputs-archive"
+          for z in seed board addon; do
+            curl -fsSL --retry 5 --max-time 300 -o "$z.zip" "$base/$z.zip"
+          done
+          sha256sum seed.zip board.zip addon.zip
+          mkdir -p stage/seed stage/board stage/addon
+          unzip -q seed.zip -d stage/seed
+          unzip -q board.zip -d stage/board
+          unzip -q addon.zip -d stage/addon
+          test "$(sha256sum stage/seed/vermeer-data-15gib.dbr | cut -d' ' -f1)" = 701a084ddba11956f9d3275d6ab39fb4815538716e054c18582b57e35cb7a320
+          test -f stage/seed/vermeer-data-15gib.json
+          test -f stage/board/build_vermeer-v57ap_vermeer-cn-firmware.dtb
+          test -f stage/board/build_vermeer-v57ap_vermeer-cn-hardware.dtb
+          test -f stage/board/ci-inputs_stock_merged.dtb
+          test -f stage/addon/k70-fix-d4-addon.json
+          test "$(sha256sum stage/addon/k70-fix-d4.gpuaddon | cut -d' ' -f1)" = 7377db6f46073f71a6e50fc37a797a4a5a18944ba5909b032e7543ad6a755deb
+          test "$(sha256sum stage/addon/k70-fix-d4-owner.trustcache | cut -d' ' -f1)" = 0802b759c100daf776a6b8855e679336630c68ef4e5a9a00885661fd6c709c51
+          find stage -type f | sort
+
+      - name: Upload k70-ios27-data-seed-15gib
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-data-seed-15gib
+          path: stage/seed/
+          retention-days: 14
+
+      - name: Upload k70-ios27-adapt-board
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-adapt-board
+          path: stage/board/
+          retention-days: 14
+
+      - name: Upload k70-ios27-full-images (reusable k70-fix-d4 addon)
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-full-images
+          path: stage/addon/
+          retention-days: 14
