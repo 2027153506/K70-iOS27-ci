@@ -205,6 +205,9 @@ class NativeOps:
                     names = []
                 else:
                     raise
+            # ACLs are copied/verified through acl(3); do not double-copy the
+            # protected com.apple.system.Security backing attribute.
+            names = [name for name in names if str(name) != 'com.apple.system.Security']
             for name in sorted(names):
                 try:
                     value = os.getxattr(path, name, follow_symlinks=False)
