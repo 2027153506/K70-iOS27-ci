@@ -51,6 +51,7 @@ LOCAL_DIR_POLICY = {
 LOCAL_PREF_HOME = {'mobile': (501, 501), 'root': (0, 0)}
 EXCLUDED_SOURCE_NAMES = frozenset({'staged_system_apps'})
 ACL_TYPE_EXTENDED = 0x00000100
+UF_COMPRESSED = 0x00000020
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,12 @@ class Metadata:
     acl: str
     atime_ns: int
     mtime_ns: int
+
+
+def _normalize_flags(flags: int) -> int:
+    # POSIX copy materializes transparently compressed files as normal data;
+    # UF_COMPRESSED is a filesystem representation bit, not a user flag.
+    return int(flags) & ~UF_COMPRESSED
 
 
 def _kind_from_mode(mode: int) -> str:
@@ -221,7 +228,7 @@ class NativeOps:
             mode=stat.S_IMODE(st.st_mode),
             uid=st.st_uid,
             gid=st.st_gid,
-            flags=int(getattr(st, 'st_flags', 0)),
+            flags=_normalize_flags(getattr(st, 'st_flags', 0)),
             xattrs=tuple(xattrs),
             acl=_MacAcl.get(path, kind),
             atime_ns=st.st_atime_ns,

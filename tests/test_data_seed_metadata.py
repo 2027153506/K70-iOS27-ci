@@ -220,6 +220,10 @@ class SeedMetadataSimulation(unittest.TestCase):
         self.assertEqual(result['summary']['status'], 'fail')
         self.assertTrue(any(r['origin'] == 'unexpected' for r in result['rows']))
 
+    def test_compressed_filesystem_flag_is_normalized(self):
+        self.assertEqual(seed._normalize_flags(0x20), 0)
+        self.assertEqual(seed._normalize_flags(0x20 | 0x8000), 0x8000)
+
     def test_repo_baseline_has_178_rows_and_expected_owners(self):
         rows = seed.parse_baseline(self.baseline_path)
         self.assertEqual(len(rows), 178)
