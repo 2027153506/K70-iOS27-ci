@@ -18,10 +18,12 @@ def verify_tool():
     with tarfile.open(archive) as tar:
         require(tar.extractfile('ipsw').read()==path.read_bytes(),'unexpected ipsw binary')
     return path
-def fetch():
+def fetch(selected=None):
     from ipsw_member import resume
     check_policies()
     binary=verify_tool()
+    wanted=VOLUMES if not selected else {k:VOLUMES[k] for k in selected}
+    require(bool(wanted) and set(wanted)<=set(VOLUMES),'unknown volume selection')
     os.environ['PATH']=str(binary.parent)+os.pathsep+os.environ['PATH']
     os.environ['UNIXNU_IPSW_JOBS']='6'
     url=PROFILE['ipsw']['url']
@@ -30,7 +32,7 @@ def fetch():
     source=Ipsw(SimpleNamespace(board=PROFILE,out_root=BASE),spec=url)
     require(source.manifest==plistlib.loads((CACHE/'BuildManifest.plist').read_bytes()),'IPSW manifest changed')
     try:
-        for label,component in VOLUMES.items():
+        for label,component in wanted.items():
             name,size,csize=source.info(component)
             require(name+'.trustcache' in PROFILE['ipsw']['sha256'] and name==Path(name).name and size<14*(1<<30),'wrong image name/size')
             print(label,name,size,csize,flush=True)
@@ -38,9 +40,10 @@ def fetch():
     finally:
         source.zip.close()
         source.stream.close()
-    for label,component in VOLUMES.items():
+    for label,component in wanted.items():
         p=source.disk_image(component)
         print(label,p.name,p.stat().st_size,sha256_file(p),flush=True)
 if __name__=='__main__':
     os.umask(0o077)
-    fetch()
+    requested=[a.upper() for a in sys.argv[1:]] or None
+    sys.exit(fetch(requested))

@@ -988,6 +988,9 @@ def generate_usb_patch():
     parts.append(''.join(difflib.unified_diff(orig.splitlines(True), mod.splitlines(True), 'a/' + rel, 'b/' + rel)))
 
     # Never panic on initproc/critical-process exit while an intentional reboot_kernel() shutdown is active.
+    # Generic crash diagnostics are diagnostic-only: exception notes are lock-free,
+    # exit printing is bounded/rate-limited/deduplicated, and no exit/exception
+    # result, policy or service logic is changed.
     rel = 'bsd/kern/kern_exit.c'
     orig = (xnu_base / rel).read_text()
     mod = base.replace_once(
@@ -999,6 +1002,41 @@ def generate_usb_patch():
         '\t\treturn false;\n'
         '\t}\n'
         '\tif (p == initproc) {',
+    )
+    diag_src = (FULL_SRC / 'k70_crash_diag.inc').read_text(encoding='utf-8')
+    if not diag_src.endswith('\n'):
+        diag_src += '\n'
+    mod = base.replace_once(
+        mod,
+        '#include <sys/time.h>\n',
+        '#include <sys/time.h>\n#include <kern/clock.h>\n',
+    )
+    mod = base.replace_once(
+        mod,
+        'void\nproc_prepareexit(proc_t p, int rv, boolean_t perf_notify)\n{\n',
+        diag_src + '\nvoid\nproc_prepareexit(proc_t p, int rv, boolean_t perf_notify)\n{\n',
+    )
+    mod = base.replace_once(
+        mod,
+        '\ttask_t task = proc_task(p);\n\n',
+        '\ttask_t task = proc_task(p);\n\n'
+        '\tk70_diag_log_exit(p, rv, (p == current_proc()) ? ut : NULL);\n\n',
+    )
+    parts.append(''.join(difflib.unified_diff(orig.splitlines(True), mod.splitlines(True), 'a/' + rel, 'b/' + rel)))
+
+    # Record the latest Mach exception without taking a lock or changing the
+    # exception result; the exit hook consumes it to classify mach_exception vs signal.
+    rel = 'osfmk/kern/exception.c'
+    orig = (xnu_base / rel).read_text()
+    mod = base.replace_once(
+        orig,
+        '\tassert(codeCnt > 0);\n\n\tif (VM_MAP_PAGE_SIZE(task->map) < PAGE_SIZE) {',
+        '\tassert(codeCnt > 0);\n\n'
+        '#ifdef MACH_BSD\n'
+        '\textern void k70_diag_note_exception(task_t, thread_t, exception_type_t, mach_exception_data_type_t, mach_exception_data_type_t);\n'
+        '\tk70_diag_note_exception(task, thread, exception, code[0], codeCnt > 1 ? code[1] : 0);\n'
+        '#endif\n\n'
+        '\tif (VM_MAP_PAGE_SIZE(task->map) < PAGE_SIZE) {',
     )
     parts.append(''.join(difflib.unified_diff(orig.splitlines(True), mod.splitlines(True), 'a/' + rel, 'b/' + rel)))
 
@@ -1203,6 +1241,11 @@ def prepare():
     check_policies()
     require(DATA_SEED.is_file() and DATA_REPORT.is_file(), f'missing {DATA_GIB} GiB persistent Data seed')
     data_meta = load(DATA_REPORT)
+    require(data_meta.get('metadata_verified') is True and
+            data_meta.get('metadata_final', {}).get('status') == 'pass',
+            'Data seed has no passing APFS metadata verification report')
+    require(data_meta.get('encoded_sha256') == sha(DATA_SEED),
+            'Data seed SHA-256 differs from its verification report')
     data_uuid = data_meta['volume_uuid']
     require(bool(re.fullmatch(r'[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}', str(data_uuid))),
             f'invalid Data volume UUID: {data_uuid}')
@@ -1529,6 +1572,8 @@ def compile_and_prelink():
         policy_pass=pre['policy_pass'],
         unixnu_only_guard=True,
         data_seed=load(DATA_REPORT),
+        diagnostic_patch='k70-full-usb-debug.patch',
+        diagnostic_source_sha256=sha(FULL_SRC / 'k70_crash_diag.inc'),
     ))
     print(f'PASS built & prelinked K70 full iOS 27.0.1 kernel: {final}', flush=True)
     return final
@@ -1708,6 +1753,12 @@ def pack_variant(vname):
     require(day_fd_sha == uefi_meta['fd_sha256'], 'UEFI FD digest mismatch')
     require(PRELINK_KERNEL.is_file(), f'missing prelinked kernel: {PRELINK_KERNEL}')
     require(DATA_SEED.is_file(), f'missing Data seed: {DATA_SEED}')
+    data_meta = load(DATA_REPORT)
+    require(data_meta.get('metadata_verified') is True and
+            data_meta.get('metadata_final', {}).get('status') == 'pass',
+            'Data seed has no passing APFS metadata verification report')
+    require(data_meta.get('encoded_sha256') == sha(DATA_SEED),
+            'Data seed SHA-256 differs from its verification report')
 
     if R2:
         require(vname.startswith(R2+'-') and not any(spec[k].exists() for k in ('image','fat','report')), 'refusing output reuse')
@@ -1808,7 +1859,7 @@ def pack_variant(vname):
             kernel_args_bytes=len(line),
             watchdog_reset_seconds=spec['watchdog_s'],
             trust_entries=trust_entries,
-            data_seed=load(DATA_REPORT),
+            data_seed=data_meta,
             members={k: digest(v) for k, v in sorted(data.items())},
             adt=adt_info,
             unixnu_only_guard=True,
