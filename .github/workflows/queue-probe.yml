@@ -30,3 +30,23 @@ jobs:
           sw_vers
           ls -d /Applications/Xcode*.app
           xcrun --sdk iphoneos --show-sdk-version || true
+
+  macos15intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          uname -m
+          ls -d /Applications/Xcode*.app
+
+  macos26intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          uname -m
+          ls -d /Applications/Xcode*.app
