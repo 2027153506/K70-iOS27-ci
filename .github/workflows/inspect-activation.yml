@@ -1,0 +1,171 @@
+name: inspect-mobileactivation-24a446
+
+# Read-only inspection on macOS:
+#  - com.apple.mobileactivationd launchd plist + binary/entitlements
+#  - SBLockdownManager _setupActivationState disassembly from the main 24A446 dyld cache
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout build tree with inspection tools
+        uses: actions/checkout@v4
+        with:
+          ref: adapt-3180
+
+      - name: Clone pinned IPSW scripts and policies
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/min-deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          want = {'UniXNU-ios', 'UniXNU-fuxi'}
+          for d in lock['dependencies']:
+              name = d['dir'].split('/')[-1]
+              if name in want:
+                  print(name, d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            target="src/$dir"
+            git clone --no-checkout --filter=blob:none "$url" "$target"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "fetch attempt $attempt failed: $dir"; sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/min-deps.tsv"
+          test -f src/UniXNU-ios/scripts/unixnu/ipsw.py
+          test -f src/UniXNU-fuxi/scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json
+
+      - name: Prepare venv, ipsw CLI and fetch verified 24A446 volumes
+        run: |
+          set -euo pipefail
+          python3 -m venv tools/env
+          mkdir -p cache tools/env/ios-tools reports build/iphone-volumes
+          url="https://github.com/blacktop/ipsw/releases/download/v3.1.761/ipsw_3.1.761_macOS_arm64.tar.gz"
+          curl -fsSL --retry 5 --max-time 600 -o "cache/ipsw_3.1.761_macOS_arm64.tar.gz" "$url"
+          got=$(shasum -a 256 cache/ipsw_3.1.761_macOS_arm64.tar.gz | cut -d' ' -f1)
+          test "$got" = 5c2b714ac5dbb3f9487402766626a59304aa101d65c4ed1ded908f15bd55f816
+          tar -xzf cache/ipsw_3.1.761_macOS_arm64.tar.gz -C tools/env/ios-tools ipsw
+          chmod +x tools/env/ios-tools/ipsw
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
+          ./bin/host python tools/iphone_volumes.py 2>&1 | tail -30
+
+      - name: Inspect mobileactivationd and SBLockdownManager
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee reports/inspect-activation-24A446.txt
+          import os, plistlib, re, subprocess
+          from pathlib import Path
+          root = Path.cwd()
+          base = root / 'build/iphone-volumes/ipsw/24A446'
+          ipsw = str(root / 'tools/env/ios-tools/ipsw')
+          dmgs = sorted((p for p in base.glob('*.dmg') if p.is_file()), key=lambda p: p.stat().st_size)
+          print('dmgs:', [(p.name, p.stat().st_size) for p in dmgs], flush=True)
+
+          def attach(path):
+              last = ''
+              for extra in ([], ['-imagekey', 'diskimage-class=CRawDiskImage']):
+                  r = subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck',
+                                      *extra, '-plist', str(path)], capture_output=True, text=True)
+                  if r.returncode == 0:
+                      return plistlib.loads(r.stdout.encode('utf-8'))
+                  last = r.stderr
+              raise SystemExit('attach failed: ' + last[-500:])
+
+          dsc_main = None
+          seen = set()
+          for img in dmgs:
+              att = attach(img)
+              ents = att.get('system-entities', [])
+              mp = next((Path(e['mount-point']) for e in ents if e.get('mount-point')), None)
+              whole = next((e['dev-entry'] for e in ents
+                            if e.get('dev-entry', '').startswith('/dev/disk') and e['dev-entry'].count('s') == 1), None)
+              if mp is None:
+                  print('no mount point for', img.name, flush=True)
+                  continue
+              try:
+                  print('=== mounted', img.name, 'at', mp, flush=True)
+                  cand = mp / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
+                  if dsc_main is None and cand.is_file():
+                      dsc_main = cand
+                  hits = []
+                  for rel in ('System/Library/LaunchDaemons/com.apple.mobileactivationd.plist',
+                              'System/Library/LaunchDaemons/com.apple.mobileactivation.activationd.plist',
+                              'usr/libexec/mobileactivationd',
+                              'usr/libexec/mobileactivationd.bundle/mobileactivationd',
+                              'System/Library/PrivateFrameworks/MobileActivation.framework'):
+                      p = mp / rel
+                      if p.exists():
+                          hits.append(p)
+                  for sub in ('System/Library/LaunchDaemons', 'usr/libexec'):
+                      d = mp / sub
+                      if d.is_dir():
+                          for p in sorted(d.glob('*mobileactivation*')):
+                              if p not in hits:
+                                  hits.append(p)
+                  for p in hits:
+                      key = str(p.relative_to(mp))
+                      print('FOUND', p, 'size', p.stat().st_size if p.is_file() else 'dir', flush=True)
+                      if p in seen:
+                          continue
+                      seen.add(p)
+                      if p.name.endswith('.plist') and p.is_file():
+                          data = p.read_bytes()
+                          print('=== plist file', p, 'bytes', len(data), flush=True)
+                          try:
+                              parsed = plistlib.loads(data)
+                              print('PARSED PLIST:', flush=True)
+                              print(plistlib.dumps(parsed, fmt=plistlib.FMT_XML).decode('utf-8', 'replace')[:30000], flush=True)
+                          except Exception as exc:
+                              print('raw plist (parse failed %r):' % (exc,), data[:10000].decode('utf-8', 'replace'), flush=True)
+                      elif p.is_file() and p.stat().st_size > 1000:
+                          print('=== binary', p, flush=True)
+                          print(subprocess.run(['file', str(p)], capture_output=True, text=True).stdout, flush=True)
+                          r = subprocess.run(['codesign', '-d', '--entitlements', '-', '--verbose=4', str(p)],
+                                             capture_output=True, text=True)
+                          print('codesign rc=%d' % r.returncode, (r.stdout + r.stderr)[:6000], flush=True)
+                          r = subprocess.run(['strings', '-a', str(p)], capture_output=True, text=True)
+                          keys = [ln for ln in r.stdout.splitlines()
+                                  if any(k in ln.lower() for k in ('mobileactivation', 'madgate', 'activation', 'launchd', 'ticket', 'fairplay', 'container', 'sandbox'))]
+                          print('selected strings:', '\n'.join(keys[:120]), flush=True)
+              finally:
+                  if whole:
+                      subprocess.run(['hdiutil', 'detach', whole, '-force'], check=False)
+
+          if dsc_main is None:
+              raise SystemExit('main dyld cache not found')
+          print('=== main dsc', dsc_main, flush=True)
+          cmds = [
+              [ipsw, 'dyld', 'a2s', str(dsc_main), '0x224dca62c', '-i', '-d'],
+              [ipsw, 'dyld', 'a2s', str(dsc_main), '0x224dca79c', '-i', '-d'],
+              [ipsw, 'dyld', 'disass', str(dsc_main), '--image', 'SpringBoard',
+               '--symbol', '-[SBLockdownManager _setupActivationState]', '--demangle'],
+              [ipsw, 'dyld', 'disass', str(dsc_main), '--vaddr', '0x224dca5f0', '--demangle', '--count', '260'],
+              [ipsw, 'dyld', 'disass', str(dsc_main), '--image', 'SpringBoard',
+               '--symbol', '-[SBLockdownManager lockdownState]', '--demangle'],
+              [ipsw, 'dyld', 'disass', str(dsc_main), '--vaddr', '0x224dca778', '--demangle', '--count', '80'],
+          ]
+          for cmd in cmds:
+              print('=== RUN', ' '.join(cmd), flush=True)
+              r = subprocess.run(cmd, capture_output=True, text=True)
+              print('rc=%d' % r.returncode, flush=True)
+              print((r.stdout or r.stderr)[:80000], flush=True)
+          print('DONE inspect', flush=True)
+          PY
+
+      - name: Upload inspection result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspect-mobileactivation-24a446
+          path: reports/inspect-activation-24A446.txt
+          retention-days: 14
