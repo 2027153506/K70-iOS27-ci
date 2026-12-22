@@ -1,0 +1,319 @@
+name: inspect-mob-trap-disass
+
+# Read-only static analysis of /usr/libexec/mobileactivationd from the 24A446 OS volume:
+# find xrefs to "Unable to populate AP Ticket", containing functions/callers, and
+# disassemble the path after the error string to locate the SIGTRAP/brk source.
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout build tree with IPSW tools
+        uses: actions/checkout@v4
+        with:
+          ref: adapt-3180
+
+      - name: Clone pinned IPSW scripts and policies
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/min-deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          want = {'UniXNU-ios', 'UniXNU-fuxi'}
+          for d in lock['dependencies']:
+              name = d['dir'].split('/')[-1]
+              if name in want:
+                  print(name, d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            target="src/$dir"
+            git clone --no-checkout --filter=blob:none "$url" "$target"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "fetch attempt $attempt failed: $dir"; sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/min-deps.tsv"
+          test -f src/UniXNU-ios/scripts/unixnu/ipsw.py
+          test -f src/UniXNU-fuxi/scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json
+
+      - name: Prepare venv, ipsw CLI and fetch verified 24A446 volumes
+        run: |
+          set -euo pipefail
+          python3 -m venv tools/env
+          mkdir -p cache tools/env/ios-tools reports build/iphone-volumes
+          url="https://github.com/blacktop/ipsw/releases/download/v3.1.761/ipsw_3.1.761_macOS_arm64.tar.gz"
+          curl -fsSL --retry 5 --max-time 600 -o "cache/ipsw_3.1.761_macOS_arm64.tar.gz" "$url"
+          got=$(shasum -a 256 cache/ipsw_3.1.761_macOS_arm64.tar.gz | cut -d' ' -f1)
+          test "$got" = 5c2b714ac5dbb3f9487402766626a59304aa101d65c4ed1ded908f15bd55f816
+          tar -xzf cache/ipsw_3.1.761_macOS_arm64.tar.gz -C tools/env/ios-tools ipsw
+          chmod +x tools/env/ios-tools/ipsw
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
+          ./bin/host python tools/iphone_volumes.py 2>&1 | tail -30
+
+      - name: Analyze mobileactivationd AP Ticket failure path
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee reports/inspect-mob-trap-24A446.txt
+          import bisect, hashlib, os, plistlib, re, struct, subprocess
+          from pathlib import Path
+          root = Path.cwd()
+          base = root / 'build/iphone-volumes/ipsw/24A446'
+          work = Path(os.environ['RUNNER_TEMP']) / 'mobdis'
+          work.mkdir(parents=True, exist_ok=True)
+          ipsw = str(root / 'tools/env/ios-tools/ipsw')
+
+          def attach(path):
+              last = ''
+              for extra in ([], ['-imagekey', 'diskimage-class=CRawDiskImage']):
+                  r = subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck',
+                                      *extra, '-plist', str(path)], capture_output=True, text=True)
+                  if r.returncode == 0:
+                      return plistlib.loads(r.stdout.encode('utf-8'))
+                  last = r.stderr
+              raise SystemExit('attach failed: ' + last[-500:])
+
+          data = None
+          for img in sorted((p for p in base.glob('*.dmg') if p.is_file()), key=lambda p: p.stat().st_size):
+              att = attach(img)
+              ents = att.get('system-entities', [])
+              mp = next((Path(e['mount-point']) for e in ents if e.get('mount-point')), None)
+              whole = next((e['dev-entry'] for e in ents
+                            if e.get('dev-entry', '').startswith('/dev/disk') and e['dev-entry'].count('s') == 1), None)
+              try:
+                  if mp and (mp / 'usr/libexec/mobileactivationd').is_file():
+                      p = mp / 'usr/libexec/mobileactivationd'
+                      data = p.read_bytes()
+                      print('FOUND', p, len(data), hashlib.sha256(data).hexdigest(), flush=True)
+                      break
+              finally:
+                  if whole:
+                      subprocess.run(['hdiutil', 'detach', whole, '-force'], check=False)
+          assert data is not None, 'mobileactivationd not found'
+          mob = work / 'mobileactivationd'
+          mob.write_bytes(data)
+
+          def u32(o): return struct.unpack_from('<I', data, o)[0]
+          def u64(o): return struct.unpack_from('<Q', data, o)[0]
+          assert data[:4] == b'\xcf\xfa\xed\xfe', 'not macho64'
+          cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved = struct.unpack_from('<IIIIIII', data, 4)
+          print('macho cputype=0x%x filetype=%d ncmds=%d flags=0x%x' % (cputype, filetype, ncmds, flags), flush=True)
+          off = 32
+          segs = []
+          sects = []
+          symtab = None
+          fstarts = None
+          entryoff = None
+          for _ in range(ncmds):
+              cmd = u32(off); cmdsize = u32(off + 4)
+              if cmd == 0x19:
+                  seg = data[off+8:off+24].rstrip(b'\0').decode('utf-8', 'replace')
+                  vmaddr, vmsize, fileoff, filesize = u64(off+24), u64(off+32), u64(off+40), u64(off+48)
+                  nsects = u32(off + 64)
+                  segs.append((seg, vmaddr, vmsize, fileoff, filesize))
+                  p = off + 72
+                  for _ in range(nsects):
+                      sn = data[p:p+16].rstrip(b'\0').decode('utf-8', 'replace')
+                      sg = data[p+16:p+32].rstrip(b'\0').decode('utf-8', 'replace')
+                      addr, size, foff, sflags = u64(p+32), u64(p+40), u32(p+48), u32(p+64)
+                      sects.append(dict(sect=sn, seg=sg, addr=addr, size=size, offset=foff, flags=sflags))
+                      p += 80
+              elif cmd == 0x2:
+                  symtab = (u32(off+8), u32(off+12), u32(off+16), u32(off+20))
+              elif cmd == 0x26:
+                  fstarts = (u32(off+8), u32(off+12))
+              elif cmd == 0x80000028:
+                  entryoff = u64(off + 8)
+              off += cmdsize
+          print('segments:', segs, flush=True)
+          for s in sects:
+              if 'text' in s['sect'].lower() or s['sect'] in ('__cstring', '__const', '__unwind_info'):
+                  print('SEC %-18s %-10s addr=0x%x size=0x%x off=0x%x flags=0x%x' % (
+                      s['seg'], s['sect'], s['addr'], s['size'], s['offset'], s['flags']), flush=True)
+          if entryoff is not None:
+              print('LC_MAIN entryoff=0x%x' % entryoff, flush=True)
+
+          def off2va(o):
+              for s in sects:
+                  if s['size'] and s['offset'] <= o < s['offset'] + s['size']:
+                      return s['addr'] + (o - s['offset']), s
+              for seg, vm, vs, fo, fs in segs:
+                  if fs and fo <= o < fo + fs:
+                      return vm + (o - fo), None
+              return None, None
+
+          # function starts
+          funcs = []
+          if fstarts:
+              text_vm = next((vm for seg, vm, vs, fo, fs in segs if seg == '__TEXT'), None)
+              if text_vm is None:
+                  text_vm = min(s['addr'] for s in sects)
+              p = fstarts[0]; end = fstarts[0] + fstarts[1]
+              cur = text_vm
+              while p < end:
+                  val = 0; shift = 0
+                  while p < end:
+                      b = data[p]; p += 1
+                      val |= (b & 0x7f) << shift
+                      if not (b & 0x80):
+                          break
+                      shift += 7
+                  if val == 0:
+                      break
+                  cur += val
+                  funcs.append(cur)
+          print('function starts parsed:', len(funcs), flush=True)
+
+          def func_of(a):
+              if not funcs:
+                  return None, None
+              i = bisect.bisect_right(funcs, a) - 1
+              if i < 0:
+                  return None, None
+              return funcs[i], (funcs[i+1] if i+1 < len(funcs) else funcs[i] + 0x400)
+
+          # collect cstrings
+          cstrings = []
+          for s in sects:
+              if s['sect'] != '__cstring' or not s['size']:
+                  continue
+              blob = data[s['offset']:s['offset'] + s['size']]
+              for m in re.finditer(rb'[\x20-\x7e]{4,}\x00', blob):
+                  cstrings.append((s['addr'] + m.start(), m.group()[:-1].decode('latin1')))
+          cstrings.sort()
+          cstr_addrs = [a for a, _ in cstrings]
+
+          targets = []
+          target_strings = (b'Unable to populate AP Ticket\x00',
+                            b'AMFDRDataApTicketPopulate: Unable to read AP Ticket\x00')
+          for needle in target_strings:
+              occ = [m.start() for m in re.finditer(re.escape(needle), data)]
+              print('STRING', needle[:-1].decode(), 'occurrences', [hex(x) for x in occ], flush=True)
+              for o in occ:
+                  va, sec = off2va(o)
+                  print('  -> vmaddr=0x%x section=%s' % (va, sec['sect'] if sec else '?'), flush=True)
+                  targets.append((needle[:-1].decode('latin1'), va))
+                  idx = bisect.bisect_left(cstr_addrs, va)
+                  print('  nearby strings:', flush=True)
+                  for j in range(max(0, idx-6), min(len(cstrings), idx+7)):
+                      mark = '>>' if cstrings[j][0] == va else '  '
+                      print('   %s 0x%x %r' % (mark, cstrings[j][0], cstrings[j][1]), flush=True)
+
+          # also all cstrings containing Ticket / AP Ticket / Failed to validate / Activation
+          print('related cstrings:', flush=True)
+          for a, txt in cstrings:
+              if any(k in txt for k in ('Ticket', 'ticket', 'activation state', 'Failed to validate', 'Unable to populate', 'AMFDRData')):
+                  print('  0x%x %r' % (a, txt), flush=True)
+
+          code_sects = [s for s in sects if 'text' in s['sect'].lower() and s['size'] and s['offset']]
+          def scan_refs(target):
+              hits = []
+              for s in code_sects:
+                  blob = data[s['offset']:s['offset'] + s['size']]
+                  n = len(blob) // 4
+                  words = struct.unpack_from('<%dI' % n, blob, 0)
+                  for i, w in enumerate(words):
+                      if (w & 0x9F000000) != 0x90000000:
+                          continue
+                      rd = w & 31
+                      imm = ((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)
+                      if imm & (1 << 20):
+                          imm -= 1 << 21
+                      pc = s['addr'] + i * 4
+                      page = (pc & ~0xFFF) + (imm << 12)
+                      for k in range(1, 10):
+                          if i + k >= n:
+                              break
+                          w2 = words[i+k]
+                          if (w2 & 0xFF800000) == 0x91000000:  # ADD imm
+                              rn = (w2 >> 5) & 31; sh = (w2 >> 22) & 3; imm12 = (w2 >> 10) & 0xFFF
+                              if rn == rd and sh in (0, 1) and page + (imm12 << (12 if sh else 0)) == target:
+                                  hits.append((pc, 'add', s['sect']))
+                          elif (w2 & 0xFFC00000) == 0xF9400000:  # LDR Xt
+                              rn = (w2 >> 5) & 31; imm12 = (w2 >> 10) & 0xFFF
+                              if rn == rd and page + (imm12 << 3) == target:
+                                  hits.append((pc, 'ldr', s['sect']))
+              return hits
+
+          # find brk instructions in code
+          brks = []
+          for s in code_sects:
+              blob = data[s['offset']:s['offset'] + s['size']]
+              n = len(blob) // 4
+              words = struct.unpack_from('<%dI' % n, blob, 0)
+              for i, w in enumerate(words):
+                  if (w & 0xFFE0001F) == 0xD4200000:
+                      brks.append((s['addr'] + i * 4, (w >> 5) & 0xFFFF, s['sect']))
+          print('BRK instructions total:', len(brks), 'near code:', [(hex(a), imm) for a, imm, _ in brks[:40]], flush=True)
+
+          hit_funcs = set()
+          for name, va in targets:
+              hits = scan_refs(va)
+              print('XREFS to %r (0x%x): %s' % (name, va, [(hex(a), k) for a, k, _ in hits]), flush=True)
+              for pc, kind, sect in hits:
+                  f0, f1 = func_of(pc)
+                  print('  ref @ 0x%x (%s) in func %s..%s' % (pc, kind, hex(f0) if f0 else '?', hex(f1) if f1 else '?'), flush=True)
+                  if f0 is not None:
+                      hit_funcs.add((f0, f1, name, pc))
+
+          # Find callers of the hit functions
+          print('CALLERS of hit functions:', flush=True)
+          for f0, f1, name, pc in sorted(hit_funcs):
+              callers = []
+              for s in code_sects:
+                  blob = data[s['offset']:s['offset'] + s['size']]
+                  n = len(blob) // 4
+                  words = struct.unpack_from('<%dI' % n, blob, 0)
+                  for i, w in enumerate(words):
+                      if (w & 0xFC000000) != 0x94000000:
+                          continue
+                      imm = w & 0x03FFFFFF
+                      if imm & (1 << 25):
+                          imm -= 1 << 26
+                      tgt = s['addr'] + i * 4 + (imm << 2)
+                      if tgt == f0:
+                          cpc = s['addr'] + i * 4
+                          cf0, cf1 = func_of(cpc)
+                          callers.append((cpc, cf0, cf1))
+              uniq = sorted(set((hex(c), hex(a) if a else '?', hex(b) if b else '?') for c, a, b in callers))
+              print('  func 0x%x callers: %s' % (f0, uniq), flush=True)
+
+          # Disassemble each involved function and brk neighborhood
+          print('=== DISASSEMBLY ===', flush=True)
+          for f0, f1, name, pc in sorted(hit_funcs):
+              count = min(600, max(40, (f1 - f0) // 4 + 4))
+              cmd = [ipsw, 'macho', 'disass', str(mob), '--vaddr', str(f0), '--count', str(count), '--demangle', '--cache', str(work / 'mob.a2s')]
+              print('--- FUNC 0x%x..0x%x (xref %s @0x%x) count=%d ---' % (f0, f1, name, pc, count), flush=True)
+              r = subprocess.run(cmd, capture_output=True, text=True)
+              print('rc=%d' % r.returncode, flush=True)
+              print((r.stdout or r.stderr)[:100000], flush=True)
+              # nearby brks within [f0-8, f1+64]
+              near = [b for b in brks if f0 - 8 <= b[0] <= f1 + 64]
+              print('  brk in func range:', [(hex(a), imm) for a, imm, _ in near], flush=True)
+
+          # Also disassemble after "Unable to populate" reference +200 instructions
+          for name, va in targets:
+              hits = scan_refs(va)
+              for pc, kind, sect in hits:
+                  print('--- FROM XREF 0x%x +200 insns ---' % pc, flush=True)
+                  r = subprocess.run([ipsw, 'macho', 'disass', str(mob), '--vaddr', str(pc), '--count', '200', '--demangle', '--cache', str(work / 'mob.a2s')], capture_output=True, text=True)
+                  print('rc=%d' % r.returncode, flush=True)
+                  print((r.stdout or r.stderr)[:60000], flush=True)
+          print('DONE mob-trap-disass', flush=True)
+          PY
+
+      - name: Upload mobileactivationd disassembly report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspect-mob-trap-disass
+          path: reports/inspect-mob-trap-24A446.txt
+          retention-days: 14
