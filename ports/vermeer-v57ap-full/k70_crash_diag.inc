@@ -60,6 +60,9 @@ static uint64_t k70_diag_rate_start_ns;
 static uint32_t k70_diag_rate_count;
 static bool k70_diag_budget_notice;
 
+void k70_diag_note_exception(task_t task, thread_t thread, exception_type_t exception,
+    mach_exception_data_type_t code, mach_exception_data_type_t subcode);
+
 static bool
 k70_diag_lock_try(void)
 {
