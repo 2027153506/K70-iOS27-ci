@@ -111,7 +111,9 @@ jobs:
               dscs = sorted(mount.rglob('dyld_shared_cache_arm64e'))
               print('dyld caches:', [str(p) for p in dscs], flush=True)
               assert dscs, 'no dyld_shared_cache_arm64e found'
-              dsc = dscs[0]
+              # Use the main iOS dyld cache (System/Library/Caches/com.apple.dyld), not DriverKit's.
+              main = [p for p in dscs if 'com.apple.dyld' in str(p) and 'DriverKit' not in str(p)]
+              dsc = (main or dscs)[0]
               r = subprocess.run([ipsw, 'dyld', 'info', str(dsc)], capture_output=True, text=True)
               print('== ipsw dyld info ==\n' + (r.stdout or r.stderr)[:3000], flush=True)
               for addr in addrs:
