@@ -189,6 +189,16 @@ class NativeOps:
         with src.open('rb') as fs, dst.open('xb') as fd:
             shutil.copyfileobj(fs, fd, length=1024 * 1024)
 
+    def read_file(self, path: Path) -> bytes:
+        return path.read_bytes()
+
+    def file_sha256(self, path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open('rb') as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                h.update(chunk)
+        return h.hexdigest()
+
     def kind(self, path: Path, st=None) -> str:
         st = st or self.lstat(path)
         return _kind_from_mode(st.st_mode)
@@ -383,9 +393,12 @@ def meta_compare(expected: Metadata, actual: Metadata, check_mtime: bool = True)
 
 
 def _copy_tree(src_dir: Path, dst_dir: Path, ops: NativeOps, root: bool = False,
-               source_meta: dict = None, excluded: list = None, rel_prefix: str = ''):
+               source_meta: dict = None, excluded: list = None, rel_prefix: str = '',
+               source_hashes: dict = None):
     if source_meta is None:
         source_meta = {}
+    if source_hashes is None:
+        source_hashes = {}
     if excluded is None:
         excluded = []
     if not root:
@@ -411,9 +424,12 @@ def _copy_tree(src_dir: Path, dst_dir: Path, ops: NativeOps, root: bool = False,
             source_meta[rel] = meta
         elif kind == 'dir':
             _copy_tree(src, dst, ops, root=False, source_meta=source_meta,
-                       excluded=excluded, rel_prefix=rel)
+                       excluded=excluded, rel_prefix=rel, source_hashes=source_hashes)
         elif kind == 'file':
             meta = ops.read_meta(src)
+            # Hash logical (decompressed) content before copying; transparent
+            # APFS compression is verified by content, not by file-system bits.
+            source_hashes[rel] = ops.file_sha256(src)
             ops.copy_file_data(src, dst)
             ops.apply_meta(dst, meta)
             source_meta[rel] = meta
@@ -421,7 +437,7 @@ def _copy_tree(src_dir: Path, dst_dir: Path, ops: NativeOps, root: bool = False,
             raise RuntimeError(f'unsupported source entry: {src} ({kind})')
     # Apply directory metadata only after its children have been created.
     ops.apply_meta(dst_dir, src_meta)
-    return source_meta, excluded
+    return source_meta, source_hashes, excluded
 
 
 def restore_source_dirs(dest_root: Path, source_meta: dict, ops: NativeOps = NATIVE_OPS) -> None:
@@ -487,14 +503,14 @@ def merge(mount: Path, home: str, name: str, values: dict, ops: NativeOps = NATI
             current.kind, current.mode, prior_meta.uid, prior_meta.gid,
             prior_meta.flags, prior_meta.xattrs, prior_meta.acl,
             current.atime_ns, current.mtime_ns))
-        return {'rel': f'{rel_dir}/{name}.plist', 'created': False}
+        return {'rel': f'{rel_dir}/{name}.plist', 'created': False, 'expected': content}
     uid, gid = LOCAL_PREF_HOME[home]
     now = __import__('time').time_ns()
     meta = Metadata('file', 0o644, uid, gid, 0, (), '', now, now)
     with path.open('xb') as f:
         f.write(blob)
     ops.apply_meta(path, meta)
-    return {'rel': f'{rel_dir}/{name}.plist', 'created': True}
+    return {'rel': f'{rel_dir}/{name}.plist', 'created': True, 'expected': content}
 
 
 def build_expected(source_meta: dict, local_dirs: dict, merged_created: set, merged_existing: set):
@@ -537,13 +553,19 @@ def collect_actual(root: Path, ops: NativeOps) -> dict:
 
 def verify_seed_tree(dest_root: Path, source_meta: dict, baseline: dict, local_dirs: dict,
                      merged_created: set, merged_existing: set, excluded: list,
+                     source_hashes: dict = None, merged_expected: dict = None,
                      ops: NativeOps = NATIVE_OPS) -> dict:
     """Read the actual mounted APFS tree and return a complete audit + failures."""
     expected = build_expected(source_meta, local_dirs, merged_created, merged_existing)
     actual = collect_actual(dest_root, ops)
+    source_hashes = source_hashes or {}
+    merged_expected = merged_expected or {}
     excluded_rels = {row['path'] for row in excluded}
     rows = []
     failures = []
+    content_failures = []
+    content_checked = 0
+    merged_checked = 0
     keys = sorted(set(expected) | set(actual) | set(baseline) | excluded_rels,
                   key=lambda x: (x != '', x.split('/')))
     for rel in keys:
@@ -610,8 +632,43 @@ def verify_seed_tree(dest_root: Path, source_meta: dict, baseline: dict, local_d
         bad_fields = [k for k, ok in m.items() if not ok]
         if base is not None and not base_ok:
             bad_fields.append('baseline')
+
+        content_match = '-'
+        content_reason = ''
+        source_sha = ''
+        actual_sha = ''
+        if act.kind == 'file':
+            actual_path = dest_root if rel == '' else dest_root / rel
+            if rel in merged_expected:
+                content_checked += 1
+                merged_checked += 1
+                try:
+                    obj = plistlib.loads(ops.read_file(actual_path))
+                    content_match = (obj == merged_expected[rel])
+                    actual_sha = ops.file_sha256(actual_path)
+                    source_sha = 'plist-expected'
+                    content_reason = 'plist_semantic' if content_match else 'plist_semantic_mismatch'
+                except Exception as exc:
+                    content_match = False
+                    content_reason = 'plist_parse_error:' + repr(exc)
+            elif rel in source_hashes:
+                content_checked += 1
+                source_sha = source_hashes[rel]
+                actual_sha = ops.file_sha256(actual_path)
+                content_match = (source_sha == actual_sha)
+                content_reason = 'sha256' if content_match else 'sha256_mismatch'
+            elif exp['origin'] == 'merged_new':
+                content_match = False
+                content_reason = 'missing_expected_plist'
+            else:
+                content_match = False
+                content_reason = 'missing_source_content_hash'
+            if content_match is not True:
+                bad_fields.append('content')
+                content_failures.append(f'{rel}: {content_reason}')
+                failures.append(f'{rel}: content({content_reason})')
         status = 'PASS' if not bad_fields else 'FAIL'
-        if status == 'FAIL':
+        if status == 'FAIL' and 'content' not in bad_fields:
             failures.append(f'{rel}: ' + ','.join(bad_fields))
         rows.append({
             'relative_path': rel, 'origin': exp['origin'],
@@ -622,6 +679,8 @@ def verify_seed_tree(dest_root: Path, source_meta: dict, baseline: dict, local_d
             'match_kind': m['kind'], 'match_mode': m['mode'], 'match_owner': m['owner'],
             'match_flags': m['flags'], 'match_xattrs': m['xattrs'], 'match_acl': m['acl'],
             'match_mtime': '-' if not exp['check_mtime'] else m['mtime'],
+            'source_content_sha256': source_sha, 'actual_content_sha256': actual_sha,
+            'content_match': content_match, 'content_reason': content_reason,
             'baseline_mode': f'{base[0]:04o}' if base else '',
             'baseline_uid': base[1] if base else '', 'baseline_gid': base[2] if base else '',
             'baseline_match': base_ok if base is not None else '-',
@@ -654,6 +713,12 @@ def verify_seed_tree(dest_root: Path, source_meta: dict, baseline: dict, local_d
         'excluded_rows': sum(1 for r in rows if r['status'] == 'EXCLUDED_SKIP'),
         'xattr_entries': sum(len(m.xattrs) for m in actual.values()),
         'acl_entries': sum(1 for m in actual.values() if _norm_acl(m.acl)),
+        'source_content_files': len(source_hashes),
+        'expected_content_files': len(source_hashes) + sum(1 for r in merged_expected if r not in source_hashes),
+        'content_checked_files': content_checked,
+        'merged_content_checked': merged_checked,
+        'content_mismatches': len(content_failures),
+        'content_failures': content_failures,
         'failures': failures,
     }
     return {'summary': summary, 'rows': rows}
@@ -664,7 +729,8 @@ def write_metadata_report(out_dir: Path, stem: str, result: dict) -> dict:
     cols = ['relative_path', 'origin', 'kind_expected', 'kind_actual', 'expected_mode',
             'expected_uid', 'expected_gid', 'actual_mode', 'actual_uid', 'actual_gid',
             'match_kind', 'match_mode', 'match_owner', 'match_flags', 'match_xattrs',
-            'match_acl', 'match_mtime', 'baseline_mode', 'baseline_uid', 'baseline_gid',
+            'match_acl', 'match_mtime', 'source_content_sha256', 'actual_content_sha256',
+            'content_match', 'content_reason', 'baseline_mode', 'baseline_uid', 'baseline_gid',
             'baseline_match', 'status', 'reason']
     tsv = out_dir / f'{stem}.tsv'
     with tsv.open('w', encoding='utf-8', newline='') as f:
@@ -773,10 +839,12 @@ def main() -> None:
         work = Path(td)
         os_dev, os_mount = attach_os_readonly(OS_RAW, work / 'os-mount')
         source_meta = {}
+        source_hashes = {}
         excluded = []
         local_dirs = {}
         merged_created = set()
         merged_existing = set()
+        merged_expected = {}
         try:
             raw = work / 'seed.cdr'
             subprocess.run([
@@ -795,7 +863,8 @@ def main() -> None:
             try:
                 var_src = os_mount / 'private/var'
                 _copy_tree(var_src, data_mount, NATIVE_OPS, root=True,
-                           source_meta=source_meta, excluded=excluded)
+                           source_meta=source_meta, excluded=excluded,
+                           source_hashes=source_hashes)
                 local_dirs = apply_local_dirs(data_mount, source_meta, NATIVE_OPS)
                 if args.skip_setup:
                     merged = [
@@ -823,11 +892,13 @@ def main() -> None:
                                 CAEnableIOSurfaceCompression=False)))
                     for item in merged:
                         (merged_created if item['created'] else merged_existing).add(item['rel'])
+                        merged_expected[item['rel']] = item['expected']
                 # Creating local dirs/prefs changes parent directory mtimes;
                 # restore every original directory's metadata before validation.
                 restore_source_dirs(data_mount, source_meta, NATIVE_OPS)
                 initial = verify_seed_tree(data_mount, source_meta, baseline, local_dirs,
-                                           merged_created, merged_existing, excluded)
+                                           merged_created, merged_existing, excluded,
+                                           source_hashes=source_hashes, merged_expected=merged_expected)
                 initial_summary = write_metadata_report(OUT_DIR, stem, initial)
                 print('METADATA', json.dumps(initial_summary, ensure_ascii=False), flush=True)
                 if initial_summary['status'] != 'pass':
@@ -876,7 +947,8 @@ def main() -> None:
         vdev, vmount = attach_data_raw_readonly(verify_raw, work / 'verify-mount')
         try:
             final = verify_seed_tree(vmount, source_meta, baseline, local_dirs,
-                                     merged_created, merged_existing, excluded)
+                                     merged_created, merged_existing, excluded,
+                                     source_hashes=source_hashes, merged_expected=merged_expected)
             final_summary = write_metadata_report(OUT_DIR, stem + '.final', final)
             print('FINAL-METADATA', json.dumps(final_summary, ensure_ascii=False), flush=True)
             if final_summary['status'] != 'pass':

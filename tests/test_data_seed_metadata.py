@@ -4,6 +4,8 @@ Uses an in-memory POSIX metadata filesystem so UID/GID, ACL, xattrs, flags and
 symlink semantics can be tested on Windows without creating real symlinks or
 changing host ownership. The real macOS build re-reads the packed APFS seed.
 """
+import hashlib
+import plistlib
 import stat
 import sys
 import tempfile
@@ -85,6 +87,12 @@ class MemoryOps(seed.NativeOps):
         src, dst = Path(src), Path(dst)
         self.add(dst, 'file', data=self.node(src)['data'])
 
+    def read_file(self, path):
+        return self.node(Path(path))['data']
+
+    def file_sha256(self, path):
+        return hashlib.sha256(self.node(Path(path))['data']).hexdigest()
+
     def read_meta(self, path):
         n = self.node(path)
         return seed.Metadata(n['kind'], n['mode'], n['uid'], n['gid'], n['flags'],
@@ -152,14 +160,18 @@ class SeedMetadataSimulation(unittest.TestCase):
 
     def test_copy_preserves_all_metadata_and_symlinks(self):
         baseline = self.populate()
-        source_meta, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
+        source_meta, source_hashes, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
         local = seed.apply_local_dirs(self.dst, source_meta, self.ops)
         seed.restore_source_dirs(self.dst, source_meta, self.ops)
-        # A simulated new merged preference file.
+        # A simulated new merged preference file with verified expected content.
         pref_rel = 'mobile/Library/Preferences/com.apple.new.plist'
-        self.ops.add(self.dst / pref_rel, 'file', mode=0o644, uid=501, gid=501)
+        pref_obj = {'SetupDone': True, 'Version': 11}
+        self.ops.add(self.dst / pref_rel, 'file', mode=0o644, uid=501, gid=501,
+                     data=plistlib.dumps(pref_obj, fmt=plistlib.FMT_BINARY))
         result = seed.verify_seed_tree(self.dst, source_meta, baseline, local,
-                                       {pref_rel}, set(), excluded, self.ops)
+                                       {pref_rel}, set(), excluded,
+                                       source_hashes=source_hashes,
+                                       merged_expected={pref_rel: pref_obj}, ops=self.ops)
         self.assertEqual(result['summary']['status'], 'pass', result['summary'])
         self.assertEqual([e['path'] for e in excluded], ['staged_system_apps'])
         self.assertFalse(self.ops.lexists(self.dst / 'staged_system_apps'))
@@ -178,14 +190,15 @@ class SeedMetadataSimulation(unittest.TestCase):
 
     def test_baseline_permission_mismatch_is_hard_failure(self):
         baseline = self.populate()
-        source_meta, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
+        source_meta, source_hashes, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
         local = seed.apply_local_dirs(self.dst, source_meta, self.ops)
         seed.restore_source_dirs(self.dst, source_meta, self.ops)
         # Reproduce the old root-owned Logs bug in the generated APFS tree.
         bad = self.ops.node(self.dst / 'mobile/Library/Logs')
         bad.update(mode=0o775, uid=0, gid=0)
         result = seed.verify_seed_tree(self.dst, source_meta, baseline, local,
-                                       set(), set(), excluded, self.ops)
+                                       set(), set(), excluded,
+                                       source_hashes=source_hashes, ops=self.ops)
         self.assertEqual(result['summary']['status'], 'fail')
         self.assertGreaterEqual(result['summary']['baseline_mismatches'], 1)
         row = next(r for r in result['rows'] if r['relative_path'] == 'mobile/Library/Logs')
@@ -194,7 +207,7 @@ class SeedMetadataSimulation(unittest.TestCase):
 
     def test_uid_gid_mode_xattr_acl_file_and_dir_checks(self):
         baseline = self.populate()
-        source_meta, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
+        source_meta, source_hashes, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
         local = seed.apply_local_dirs(self.dst, source_meta, self.ops)
         seed.restore_source_dirs(self.dst, source_meta, self.ops)
         for field, value in [('uid', 0), ('gid', 0), ('mode', 0o777),
@@ -203,20 +216,38 @@ class SeedMetadataSimulation(unittest.TestCase):
             ops.nodes = {k: dict(v) for k, v in self.ops.nodes.items()}
             ops.node(self.dst / 'mobile/Library/Logs/diag.log')[field] = value
             result = seed.verify_seed_tree(self.dst, source_meta, baseline, local,
-                                           set(), set(), excluded, ops)
+                                           set(), set(), excluded,
+                                           source_hashes=source_hashes, ops=ops)
             self.assertEqual(result['summary']['status'], 'fail', field)
             row = next(r for r in result['rows']
                        if r['relative_path'] == 'mobile/Library/Logs/diag.log')
             self.assertEqual(row['status'], 'FAIL', field)
 
+    def test_logical_content_sha256_mismatch_is_hard_failure(self):
+        baseline = self.populate()
+        source_meta, source_hashes, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
+        local = seed.apply_local_dirs(self.dst, source_meta, self.ops)
+        seed.restore_source_dirs(self.dst, source_meta, self.ops)
+        node = self.ops.node(self.dst / 'mobile/Library/Logs/diag.log')
+        node['data'] = b'corrupted-log'
+        result = seed.verify_seed_tree(self.dst, source_meta, baseline, local,
+                                       set(), set(), excluded,
+                                       source_hashes=source_hashes, ops=self.ops)
+        self.assertEqual(result['summary']['status'], 'fail')
+        self.assertGreaterEqual(result['summary']['content_mismatches'], 1)
+        row = next(r for r in result['rows'] if r['relative_path'] == 'mobile/Library/Logs/diag.log')
+        self.assertEqual(row['status'], 'FAIL')
+        self.assertEqual(row['content_reason'], 'sha256_mismatch')
+
     def test_local_dir_policy_and_unexpected_path(self):
         baseline = self.populate()
-        source_meta, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
+        source_meta, source_hashes, excluded = seed._copy_tree(self.src, self.dst, self.ops, root=True)
         local = seed.apply_local_dirs(self.dst, source_meta, self.ops)
         seed.restore_source_dirs(self.dst, source_meta, self.ops)
         self.ops.add(self.dst / 'unexpected-root-dir', 'dir', mode=0o755, uid=0, gid=0)
         result = seed.verify_seed_tree(self.dst, source_meta, baseline, local,
-                                       set(), set(), excluded, self.ops)
+                                       set(), set(), excluded,
+                                       source_hashes=source_hashes, ops=self.ops)
         self.assertEqual(result['summary']['status'], 'fail')
         self.assertTrue(any(r['origin'] == 'unexpected' for r in result['rows']))
 
