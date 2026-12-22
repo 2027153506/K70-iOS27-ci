@@ -50,3 +50,13 @@ jobs:
           sw_vers
           uname -m
           ls -d /Applications/Xcode*.app
+
+  macoslatest:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          uname -m
+          ls -d /Applications/Xcode*.app
