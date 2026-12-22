@@ -1,0 +1,32 @@
+name: runner-queue-probe
+
+# Temporary diagnostic: which GitHub-hosted runner labels acquire capacity.
+on:
+  workflow_dispatch:
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: echo "ubuntu $(uname -a)"
+
+  macos15:
+    runs-on: macos-15
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          ls -d /Applications/Xcode*.app
+          xcrun --sdk iphoneos --show-sdk-version || true
+
+  macos26:
+    runs-on: macos-26
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - run: |
+          sw_vers
+          ls -d /Applications/Xcode*.app
+          xcrun --sdk iphoneos --show-sdk-version || true
