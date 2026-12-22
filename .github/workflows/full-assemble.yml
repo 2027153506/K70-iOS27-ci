@@ -492,6 +492,7 @@ jobs:
               'metadata verification passes': report.get('metadata_verified') is True and final.get('status') == 'pass',
               'all metadata rows pass': final.get('metadata_mismatches') == 0 and final.get('failures') == [],
               'factory baseline 178 rows pass': final.get('baseline_rows') == 178 and final.get('baseline_mismatches') == 0,
+              'logical file contents match': final.get('content_mismatches') == 0 and final.get('content_checked_files') == final.get('expected_content_files') and final.get('merged_content_checked', 0) > 0,
               'actual APFS re-read table exists': Path(final.get('table', '')).is_file() and Path(final.get('diff_table', '')).is_file(),
           }
           for k, v in checks.items():
@@ -683,7 +684,8 @@ jobs:
           if (d.get('logical_bytes') != 16106127360 or d.get('encoded_sha256') != sha(files['DATA_SEED'])
                   or d.get('metadata_verified') is not True or md.get('status') != 'pass'
                   or md.get('baseline_rows') != 178 or md.get('baseline_mismatches') != 0
-                  or md.get('metadata_mismatches') != 0):
+                  or md.get('metadata_mismatches') != 0 or md.get('content_mismatches') != 0
+                  or md.get('content_checked_files') != md.get('expected_content_files')):
               print('  FAIL Data seed verification/report mismatch', d.get('logical_bytes'), md.get('status'))
               bad += 1
           else:
