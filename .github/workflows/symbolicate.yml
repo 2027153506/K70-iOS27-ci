@@ -117,7 +117,7 @@ jobs:
               r = subprocess.run([ipsw, 'dyld', 'info', str(dsc)], capture_output=True, text=True)
               print('== ipsw dyld info ==\n' + (r.stdout or r.stderr)[:3000], flush=True)
               for addr in addrs:
-                  r = subprocess.run([ipsw, 'dyld', 'a2s', str(dsc), addr], capture_output=True, text=True)
+                  r = subprocess.run([ipsw, 'dyld', 'a2s', str(dsc), addr, '-i', '-d'], capture_output=True, text=True)
                   out = (r.stdout or r.stderr or '').strip()
                   print(f'{addr}: {out}', flush=True)
                   r2 = subprocess.run([ipsw, 'dyld', 'a2f', str(dsc), addr], capture_output=True, text=True)
