@@ -17,17 +17,13 @@ on:
         description: Git ref to build (adapt-3180 carries the full-chain adaptations)
         default: adapt-3180
         type: string
-      seed_run:
-        description: Run id of the fixed 15 GiB Data seed (adapt-data-seed.yml, adapt-3180)
-        default: "50737150031"
-        type: string
       board_run:
-        description: Run id of the green board + day UEFI run
-        default: "50703070544"
+        description: Run id of the green board + day UEFI artifact (new CI repository)
+        default: "50966327106"
         type: string
       addon_run:
-        description: "Reuse k70-fix-d4 GPU+VPU addon from an earlier full run (empty = rebuild)"
-        default: "50772663919"
+        description: "Reuse k70-fix-d4 GPU+VPU addon from the verified bootstrap artifact (empty = rebuild)"
+        default: "50966327106"
         type: string
       stop_after:
         description: Stop after this stage
@@ -74,6 +70,11 @@ jobs:
       - name: Clone the 10 pinned dependencies into src/
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/02-deps.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=02-deps utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           export GIT_TERMINAL_PROMPT=0
           mkdir -p src
           python3 - <<'PY' > "$RUNNER_TEMP/deps.tsv"
@@ -110,6 +111,11 @@ jobs:
       - name: Install the host toolchain
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/03-toolchain.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=03-toolchain utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           brew install llvm@22 lld@22 mtools dtc make pkgconf meson ninja bison flex glslang shaderc spirv-tools
           # Rust 1.98.0 + rust-src via rustup: build-adreno-metal-bridge.py:144 runs
           # `cargo +1.98.0 -Z build-std=std,panic_unwind build --target arm64e-apple-ios`,
@@ -165,17 +171,25 @@ jobs:
           ls -l tools/env/bin/cargo tools/env/bin/rustc tools/env/bin/rustup
           ./bin/host sh -c 'command -v cargo && cargo +1.98.0 --version && rustc --version'
 
+      - name: Create cache and stage-log directories
+        run: mkdir -p cache logs/stages
+
+      - name: Cache the pinned ipsw CLI archive
+        uses: actions/cache@v4
+        with:
+          path: cache/ipsw_3.1.761_macOS_arm64.tar.gz
+          key: ipsw-cli-v3.1.761-macos-arm64
+
       - name: Restore the green artifacts
         if: contains(fromJSON('["restore","inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p art/seed art/board
-          gh run download "${{ inputs.seed_run }}"  --repo "$GITHUB_REPOSITORY" --name k70-ios27-data-seed-15gib --dir art/seed
-          gh run download "${{ inputs.board_run }}" --repo "$GITHUB_REPOSITORY" --name k70-ios27-adapt-board     --dir art/board
-          echo "--- seed ---";  ls -l art/seed
+          mkdir -p art/board
+          gh run download "${{ inputs.board_run }}" --repo "$GITHUB_REPOSITORY" --name k70-ios27-adapt-board --dir art/board
           echo "--- board ---"; ls -l art/board
+          test ! -e art/seed && echo "No old seed artifact is restored: the Data seed is generated fresh below."
 
           mkdir -p logs reports cache build/dt build/reference
           mkdir -p build/vermeer-v57ap/payload
@@ -226,11 +240,8 @@ jobs:
           PY
           fi
 
-          # Fixed 15 GiB Data seed (new permissions).
-          need art/seed/vermeer-data-15gib.dbr
-          need art/seed/vermeer-data-15gib.json
-          cp art/seed/vermeer-data-15gib.dbr  build/vermeer-v57ap/day-bringup/ios27/
-          cp art/seed/vermeer-data-15gib.json build/vermeer-v57ap/day-bringup/ios27/
+          # The Data seed is deliberately NOT restored from an old artifact.
+          # The fresh seed is generated and APFS-verified in the next stage.
 
           # Board DTBs and reports.
           need art/board/build_vermeer-v57ap_vermeer-cn-firmware.dtb
@@ -287,6 +298,11 @@ jobs:
         if: contains(fromJSON('["inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/06-prepare-inputs.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=06-prepare-inputs utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           F="$PWD/build/vermeer-v57ap/full-bringup"
           export GIT_TERMINAL_PROMPT=0
 
@@ -384,22 +400,26 @@ jobs:
           test "$(shasum -a 256 "$F/fw/vpu/vpu30_4v.mbn" | cut -d' ' -f1)" = 6f108aec761938fab73de940d3f41280cdfcd7ac5d08a195cae79278f9ba23cc
 
           echo "===== 24A446 volumes for OS assets ====="
-          if [ -z "${{ inputs.addon_run }}" ]; then
+          archive="cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz"
           url="https://github.com/blacktop/ipsw/releases/download/${IPSW_TAG}/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz"
-          curl -fsSL --retry 5 --max-time 600 -o "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" "$url"
-          got=$(shasum -a 256 "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" | cut -d' ' -f1)
+          if [ ! -f "$archive" ]; then
+            curl -fsSL --retry 5 --max-time 600 -o "$archive" "$url"
+          fi
+          got=$(shasum -a 256 "$archive" | cut -d' ' -f1)
           echo "ipsw cli sha256 $got"
           test "$got" = "$IPSW_SHA256" || { echo "FAILED: ipsw archive digest"; exit 1; }
           mkdir -p tools/env/ios-tools
-          tar -xzf "cache/ipsw_${IPSW_TAG#v}_macOS_arm64.tar.gz" -C tools/env/ios-tools ipsw
+          tar -xzf "$archive" -C tools/env/ios-tools ipsw
           chmod +x tools/env/ios-tools/ipsw
-          fi
           ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
-          if [ -z "${{ inputs.addon_run }}" ]; then
-          ./bin/host python tools/iphone_volumes.py 2>&1 | tail -20
+          # The seed always needs OS.raw. Fetch only OS (not SystemOS) even when
+          # reusing the unchanged addon, so no old seed artifact can sneak in.
+          ./bin/host python tools/iphone_volumes.py OS 2>&1 | tail -20
           ./bin/host python tools/verify_volumes.py OS 2>&1 | tail -20
           test -f build/iphone-volumes/verified/OS.raw
-
+          if [ -n "${{ inputs.addon_run }}" ]; then
+            echo "addon_run=${{ inputs.addon_run }}: skipping OS asset extraction; OS.raw retained for fresh Data seed"
+          else
           echo "===== extract OS assets for Bluetooth / audio HAL / launchd ====="
           ./bin/host python - <<'PY'
           import hashlib, plistlib, shutil, subprocess, sys
@@ -436,12 +456,58 @@ jobs:
           test -f "$F/os-assets/bluetoothd"
           test -f "$F/os-assets/launchd.plist"
           test -d "$F/os-assets/BTAudioHALPlugin.driver"
-          # Reclaim ~30 GiB: OS.raw and the volume disk images are not needed after the assets are copied.
+          fi
+
+      - name: Generate and APFS-verify the fresh 15 GiB Data seed
+        if: contains(fromJSON('["inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        run: |
+          set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/07-data-seed.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=07-data-seed utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
+          test -f build/iphone-volumes/verified/OS.raw
+          mkdir -p build/vermeer-v57ap/day-bringup/ios27
+          sudo ./bin/host python tools/day_make_data_seed.py --gib 15
+          sudo chown -R "$(id -u):$(id -g)" build/vermeer-v57ap/day-bringup
+          ./bin/host python - <<'PY'
+          import hashlib, json, re, sys
+          from pathlib import Path
+          d = Path('build/vermeer-v57ap/day-bringup/ios27')
+          report = json.loads((d / 'vermeer-data-15gib.json').read_text(encoding='utf-8'))
+          raw = d / 'vermeer-data-15gib.dbr'
+          def sha(p):
+              h = hashlib.sha256()
+              with open(p, 'rb') as f:
+                  for c in iter(lambda: f.read(8 << 20), b''):
+                      h.update(c)
+              return h.hexdigest()
+          final = report.get('metadata_final', {})
+          checks = {
+              'fresh seed (reused is False)': report.get('reused') is False,
+              'logical 15 GiB': report.get('logical_bytes') == 16106127360,
+              'seed sha matches actual file': raw.is_file() and report.get('encoded_sha256') == sha(raw),
+              'volume UUID format': bool(re.fullmatch(r'[0-9A-F-]{36}', str(report.get('volume_uuid')))),
+              'metadata verification passes': report.get('metadata_verified') is True and final.get('status') == 'pass',
+              'all metadata rows pass': final.get('metadata_mismatches') == 0 and final.get('failures') == [],
+              'factory baseline 178 rows pass': final.get('baseline_rows') == 178 and final.get('baseline_mismatches') == 0,
+              'actual APFS re-read table exists': Path(final.get('table', '')).is_file() and Path(final.get('diff_table', '')).is_file(),
+          }
+          for k, v in checks.items():
+              print(('  OK   ' if v else '  FAIL '), k)
+          if not all(checks.values()):
+              sys.exit(1)
+          diff = Path(final['diff_table']).read_text(encoding='utf-8').splitlines()[1:]
+          bad = [line for line in diff if '\tFAIL\t' in line]
+          if bad:
+              print('FAIL metadata diff rows:', bad[:5])
+              sys.exit(1)
+          print('SEED VERIFIED uuid=%s sha256=%s rows=%d baseline_rows=%d' % (
+              report['volume_uuid'], report['encoded_sha256'], final['rows'], final['baseline_rows']))
+          PY
           rm -rf build/iphone-volumes
           df -h / | tail -1
-          else
-          echo "addon_run=${{ inputs.addon_run }}: skipping ipsw CLI download, iphone_volumes.py, verify_volumes.py and os-assets extraction"
-          fi
 
       - name: Preflight - assert everything before compiling anything
         if: contains(fromJSON('["preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
@@ -613,11 +679,15 @@ jobs:
                   print(('  OK   ' if v else '  FAIL ') + 'reused addon: ' + k)
                   bad += 0 if v else 1
           d = json.loads(Path(files['DATA_REPORT']).read_text(encoding='utf-8'))
-          if d.get('logical_bytes') != 16106127360 or d.get('encoded_sha256') != sha(files['DATA_SEED']):
-              print('  FAIL Data seed report/logical/encoded digest mismatch', d.get('logical_bytes'))
+          md = d.get('metadata_final', {})
+          if (d.get('logical_bytes') != 16106127360 or d.get('encoded_sha256') != sha(files['DATA_SEED'])
+                  or d.get('metadata_verified') is not True or md.get('status') != 'pass'
+                  or md.get('baseline_rows') != 178 or md.get('baseline_mismatches') != 0
+                  or md.get('metadata_mismatches') != 0):
+              print('  FAIL Data seed verification/report mismatch', d.get('logical_bytes'), md.get('status'))
               bad += 1
           else:
-              print('  OK      Data seed: 15 GiB logical, encoded sha matches, uuid', d.get('volume_uuid'))
+              print('  OK      Data seed: 15 GiB logical, fresh APFS metadata verified, encoded sha matches, uuid', d.get('volume_uuid'))
           try:
               r = json.loads(Path('reports/vermeer-board.json').read_text(encoding='utf-8'))
               for label, key, p in (('HW', 'xnu_dtb_sha256', files['HW']),
@@ -698,6 +768,11 @@ jobs:
         if: contains(fromJSON('["reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/10-reference.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=10-reference utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           mkdir -p logs build/dt build/reference
           edk="$PWD/src/uefi-vermeer/Mu_Basecore"
           ./bin/host python src/UniXNU/unixnu release --no-deps --check \
@@ -747,6 +822,11 @@ jobs:
         if: contains(fromJSON('["iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/11-iphone-kernel.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=11-iphone-kernel utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           ./bin/iphone-build native 2>&1 | tail -20
           T="build/iphone-config/out/vermeer/$PHONE/vermeer/tree"
           test -d "$T/.cache/xnu-work" || { echo "MISSING $T/.cache/xnu-work"; exit 1; }
@@ -759,6 +839,11 @@ jobs:
         if: contains(fromJSON('["clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/12-clt-kernel.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=12-clt-kernel utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           ./bin/host python tools/reference_trial.py 2>&1 | tail -30
           CLT=build/iphone-release-clt/build/xnu/fileset-reference
           test -f "$CLT/mach.release.bcm2837.unstripped.noctf" || { echo "MISSING CLT_REF"; exit 1; }
@@ -800,6 +885,11 @@ jobs:
         if: contains(fromJSON('["uefi","build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/14-uefi.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=14-uefi utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           # 1) Base UEFI firmware (6 GiB free-region staging) from pinned src/uefi-vermeer.
           ./bin/host python tools/vermeer_firmware.py 2>&1 | tail -20
           test -f reports/vermeer-firmware.json
@@ -885,6 +975,11 @@ jobs:
         if: contains(fromJSON('["build","pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/16-full-kernel.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=16-full-kernel utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           df -h / | tail -1
           ./bin/host python tools/full_ios27_build.py build 2>&1 | tail -80
           test -f reports/full-ios27-kernel.json
@@ -894,6 +989,11 @@ jobs:
         if: contains(fromJSON('["pack"]'), inputs.stop_after)
         run: |
           set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/17-pack.log) 2>&1
+          ( while sleep 30; do echo "[heartbeat] step=17-pack utc=$(date -u +%FT%TZ)"; done ) &
+          HB_PID=$!
+          trap 'kill "$HB_PID" 2>/dev/null || true' EXIT
           ./bin/host python tools/full_ios27_build.py pack final-install final-interactive 2>&1 | tail -40
           P=build/vermeer-v57ap/full-bringup/ios27-build/pack
           ls -l "$P"
@@ -934,47 +1034,78 @@ jobs:
               }
               if not reset_expect:
                   checks['k70_reset_s=0'] = 'k70_reset_s=0' in args
+              seed_only = json.loads(Path('build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.json').read_text(encoding='utf-8'))
+              if (r.get('data_seed', {}).get('volume_uuid') != seed_only.get('volume_uuid')
+                      or r.get('data_seed', {}).get('encoded_sha256') != seed_only.get('encoded_sha256')
+                      or r.get('members', {}).get('EFI/UniXNU/Payloads/scratch-data.img') != seed_only.get('encoded_sha256')):
+                  print('  FAIL ', name, 'seed UUID/SHA/image member mismatch')
+                  bad += 1
               for k, v in checks.items():
                   print(('  OK   ' if v else '  FAIL '), name, k)
                   bad += 0 if v else 1
+          cfg = Path('build/vermeer-v57ap/full-bringup/ios27-build/vermeer/configs/vermeer_defconfig').read_text(encoding='utf-8')
+          seed_only = json.loads(Path('build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.json').read_text(encoding='utf-8'))
+          if f'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="{seed_only["volume_uuid"]}"' not in cfg:
+              print('  FAIL kernel config Data UUID differs from fresh seed')
+              bad += 1
+          else:
+              print('  OK   kernel config Data UUID equals fresh seed UUID')
           sys.exit(1 if bad else 0)
           PY
           echo "PACK VERIFIED"
 
-      - name: Collect the full images
+      - name: Collect the full images and all build reports
         if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          OUT_TAG: diag-${{ github.run_id }}
         run: |
           set +e
-          mkdir -p full-out
+          mkdir -p full-out reports-out logs/stages
           P=build/vermeer-v57ap/full-bringup/ios27-build/pack
-          for f in "$P"/vermeer-full-ios27-install.img "$P"/vermeer-full-ios27-interactive.img \
-                   "$P"/full-ios27-install.fat "$P"/full-ios27-interactive.fat; do
-            if [ -f "$f" ]; then
-              cp "$f" "full-out/$(basename "$f")"
-              echo "collected $f"
-            else
-              echo "MISSING $f"
-            fi
+          RUN_IMG_INSTALL="k70-ios27-${OUT_TAG}-install.img"
+          RUN_IMG_INTERACTIVE="k70-ios27-${OUT_TAG}-interactive.img"
+          RUN_FAT_INSTALL="k70-ios27-${OUT_TAG}-install.fat"
+          RUN_FAT_INTERACTIVE="k70-ios27-${OUT_TAG}-interactive.fat"
+          for pair in \
+            "$P/vermeer-full-ios27-install.img:$RUN_IMG_INSTALL" \
+            "$P/vermeer-full-ios27-interactive.img:$RUN_IMG_INTERACTIVE" \
+            "$P/full-ios27-install.fat:$RUN_FAT_INSTALL" \
+            "$P/full-ios27-interactive.fat:$RUN_FAT_INTERACTIVE"; do
+            src="${pair%%:*}"; dst="${pair##*:}"
+            if [ -f "$src" ]; then cp "$src" "full-out/$dst"; echo "collected $src -> full-out/$dst"
+            else echo "MISSING $src"; fi
           done
           for f in reports/full-final-install-build.json reports/full-final-interactive-build.json \
                    reports/full-ios27-kernel.json reports/full-uefi-8gib-build.json \
                    reports/iphone-prelink-full-ios27.json reports/vermeer-firmware.json \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.json \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.metadata.final.json \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.metadata.final.tsv \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.metadata.final.diff.tsv \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.metadata.json \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.metadata.tsv \
+                   build/vermeer-v57ap/day-bringup/ios27/vermeer-data-15gib.metadata.diff.tsv \
+                   build/vermeer-v57ap/full-bringup/ios27-build/vermeer/configs/vermeer_defconfig \
+                   build/vermeer-v57ap/full-bringup/ios27-build/vermeer/patches/xnu/k70-full-usb-debug.patch \
+                   ports/vermeer-v57ap-full/k70_crash_diag.inc \
                    build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-addon.json \
                    build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4.gpuaddon \
                    build/vermeer-v57ap/full-bringup/gpu-addon-work/k70-fix-d4-owner.trustcache; do
-            if [ -f "$f" ]; then
-              cp "$f" "full-out/$(basename "$f")"
-              echo "collected $f"
-            else
-              echo "MISSING $f"
-            fi
+            if [ -f "$f" ]; then cp "$f" "reports-out/$(basename "$f")"; echo "collected $f"
+            else echo "MISSING $f"; fi
           done
+          mkdir -p reports-out/stage-logs
+          cp -a logs/stages/. reports-out/stage-logs/ 2>/dev/null || true
+          cp -a logs reports-out/raw-logs 2>/dev/null || true
           {
-            echo "# full_ios27_build assembly"
+            echo "# full_ios27_build integrated diagnostic assembly"
             echo
             echo "run: ${{ github.run_id }} attempt ${{ github.run_attempt }}"
+            echo "job_status: $JOB_STATUS"
             echo "ref: ${{ inputs.ref }}  stop_after: ${{ inputs.stop_after }}"
-            echo "seed_run: ${{ inputs.seed_run }}  board_run: ${{ inputs.board_run }}  addon_run: ${{ inputs.addon_run }}"
+            echo "board_run: ${{ inputs.board_run }}  addon_run: ${{ inputs.addon_run }}"
+            echo "seed: generated fresh in this run (old seed_run input removed)"
             echo "date: $(date -u +%FT%TZ)"
             echo
             echo "## files"
@@ -984,7 +1115,7 @@ jobs:
             echo
             echo "## digests"
             echo '```'
-            shasum -a 256 full-out/*.img full-out/*.fat 2>/dev/null
+            shasum -a 256 full-out/* 2>/dev/null
             echo '```'
             echo
             echo "## disk"
@@ -992,12 +1123,37 @@ jobs:
             df -h / | tail -1
             echo '```'
           } > full-out/REPORT.md
-          cat full-out/REPORT.md
+          cp full-out/REPORT.md reports-out/DELIVERY-REPORT.md 2>/dev/null || true
+          cat reports-out/DELIVERY-REPORT.md
+          {
+            echo "# k70-ios27 integrated build status"
+            echo
+            echo "run_id=${{ github.run_id }}"
+            echo "run_attempt=${{ github.run_attempt }}"
+            echo "job_status=$JOB_STATUS"
+            echo "ref=${{ inputs.ref }}"
+            echo "board_run=${{ inputs.board_run }}"
+            echo "addon_run=${{ inputs.addon_run }}"
+            echo "seed_generated_fresh=true"
+            echo "full_image_sha256=$(shasum -a 256 full-out/${RUN_IMG_INSTALL} 2>/dev/null | cut -d' ' -f1)"
+            echo "full_interactive_sha256=$(shasum -a 256 full-out/${RUN_IMG_INTERACTIVE} 2>/dev/null | cut -d' ' -f1)"
+            echo "reports_uploaded=true"
+            echo "images_uploaded=$([ "$JOB_STATUS" = success ] && echo true || echo false)"
+          } > reports-out/BUILD-STATUS.txt
+          cat reports-out/BUILD-STATUS.txt
 
-      - name: Upload the full images
+      - name: Upload all build reports and stage logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: k70-ios27-full-images
+          name: k70-ios27-reports-diag-${{ github.run_id }}
+          path: reports-out/
+          retention-days: 14
+
+      - name: Upload the new uniquely-named full images
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-full-diag-${{ github.run_id }}
           path: full-out/
           retention-days: 14
