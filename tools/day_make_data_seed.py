@@ -195,8 +195,11 @@ class NativeOps:
                 names = os.listxattr(path, follow_symlinks=False)
             except TypeError:
                 if kind == 'symlink':
-                    raise RuntimeError(f'listxattr follow_symlinks unsupported for symlink: {path}')
-                names = os.listxattr(path)
+                    # Never fall back to the target; symlink xattrs are not
+                    # exposed by older Darwin Python bindings.
+                    names = []
+                else:
+                    names = os.listxattr(path)
             except OSError as exc:
                 if kind == 'symlink' and exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
                     names = []
@@ -230,7 +233,9 @@ class NativeOps:
                 return
             os.chown(path, uid, gid, follow_symlinks=False)
         else:
-            os.chown(path, uid, gid, follow_symlinks=False)
+            # The caller already verified lstat kind; avoid follow_symlinks
+            # keyword incompatibilities on older Darwin Python builds.
+            os.chown(path, uid, gid)
 
     @staticmethod
     def _set_xattrs(path: Path, kind: str, xattrs) -> None:
@@ -253,7 +258,7 @@ class NativeOps:
     @staticmethod
     def _set_mode(path: Path, kind: str, mode: int) -> None:
         if kind != 'symlink':
-            os.chmod(path, mode, follow_symlinks=False)
+            os.chmod(path, mode)
             return
         if mode == 0o777:
             try:
@@ -283,12 +288,13 @@ class NativeOps:
 
     @staticmethod
     def _set_times(path: Path, kind: str, atime_ns: int, mtime_ns: int) -> None:
+        if kind != 'symlink':
+            os.utime(path, ns=(atime_ns, mtime_ns))
+            return
         try:
             os.utime(path, ns=(atime_ns, mtime_ns), follow_symlinks=False)
         except (TypeError, NotImplementedError):
-            if kind == 'symlink':
-                return
-            os.utime(path, ns=(atime_ns, mtime_ns))
+            return
 
     def apply_meta(self, path: Path, meta: Metadata) -> None:
         # Refuse to modify through a symlink.
