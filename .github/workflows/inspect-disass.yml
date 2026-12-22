@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY' 2>&1 | tee reports/inspect-disass-24A446.txt
-          import plistlib, subprocess
+          import os, plistlib, subprocess
           from pathlib import Path
           root = Path.cwd()
           base = root / 'build/iphone-volumes/ipsw/24A446'
@@ -101,15 +101,20 @@ jobs:
           try:
               dsc = mp / 'System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'
               print('dsc:', dsc, dsc.stat().st_size, flush=True)
+              cache = str(Path(os.environ['RUNNER_TEMP']) / 'dsc-sym.a2s')
               cmds = [
                   [ipsw, 'dyld', 'a2s', str(dsc), '0x224dca62c', '-i', '-d'],
                   [ipsw, 'dyld', 'a2s', str(dsc), '0x224dca79c', '-i', '-d'],
-                  [ipsw, 'dyld', 'disass', str(dsc), '--symbol', '-[SBLockdownManager _setupActivationState]',
+                  [ipsw, 'dyld', 'disass', str(dsc), '--cache', cache,
+                   '--symbol', '-[SBLockdownManager _setupActivationState]',
                    '--symbol-image', 'SpringBoard', '--demangle'],
-                  [ipsw, 'dyld', 'disass', str(dsc), '--vaddr', '0x224dca5f0', '--demangle', '--count', '320'],
-                  [ipsw, 'dyld', 'disass', str(dsc), '--symbol', '-[SBLockdownManager lockdownState]',
+                  [ipsw, 'dyld', 'disass', str(dsc), '--cache', cache,
+                   '--vaddr', '0x224dca5f0', '--demangle', '--count', '320'],
+                  [ipsw, 'dyld', 'disass', str(dsc), '--cache', cache,
+                   '--symbol', '-[SBLockdownManager lockdownState]',
                    '--symbol-image', 'SpringBoard', '--demangle'],
-                  [ipsw, 'dyld', 'disass', str(dsc), '--vaddr', '0x224dca778', '--demangle', '--count', '120'],
+                  [ipsw, 'dyld', 'disass', str(dsc), '--cache', cache,
+                   '--vaddr', '0x224dca778', '--demangle', '--count', '120'],
               ]
               for cmd in cmds:
                   print('=== RUN', ' '.join(cmd), flush=True)
