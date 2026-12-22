@@ -1,0 +1,135 @@
+name: symbolicate-24a446
+
+# Self-contained symbolication of unslid dyld_shared_cache_arm64e addresses for
+# the 24A446 v57ap profile. Runs on the standalone K70-iOS27-ci repository.
+on:
+  workflow_dispatch:
+    inputs:
+      addresses:
+        description: "Unslid addresses (space/comma separated)"
+        default: "0x237efc228 0x237efc074 0x1aeb0e89c 0x1aeb0ece8 0x1805b2ae0 0x180b15dc4 0x180afa9c0 0x180b59378 0x180b836b4 0x29148a3b4 0x291487140 0x291486fe0 0x224dca62c 0x224dca79c"
+        type: string
+
+jobs:
+  symbolicate:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout build tree with symbolication tools
+        uses: actions/checkout@v4
+        with:
+          ref: adapt-3180
+
+      - name: Clone pinned IPSW scripts and policies
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir -p src
+          python3 - <<'PY' > "$RUNNER_TEMP/min-deps.tsv"
+          import json
+          lock = json.load(open('sources.lock.json', encoding='utf-8'))
+          want = {'UniXNU-ios', 'UniXNU-fuxi'}
+          for d in lock['dependencies']:
+              name = d['dir'].split('/')[-1]
+              if name in want:
+                  print(name, d['url'], d['commit'], sep='\t')
+          PY
+          while IFS=$'\t' read -r dir url sha; do
+            target="src/$dir"
+            git clone --no-checkout --filter=blob:none "$url" "$target"
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if git -C "$target" fetch -q --depth 1 origin "$sha"; then ok=1; break; fi
+              echo "fetch attempt $attempt failed: $dir"; sleep $((attempt*5))
+            done
+            test "$ok" = 1 || { echo "fetch failed: $dir"; exit 1; }
+            git -C "$target" checkout -q --detach "$sha"
+            test "$(git -C "$target" rev-parse HEAD)" = "$sha" || { echo "wrong pin: $dir"; exit 1; }
+          done < "$RUNNER_TEMP/min-deps.tsv"
+          test -f src/UniXNU-ios/scripts/unixnu/ipsw.py
+          test -f src/UniXNU-fuxi/scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json
+
+      - name: Prepare venv, ipsw CLI and fetch verified 24A446 volumes
+        run: |
+          set -euo pipefail
+          python3 -m venv tools/env
+          mkdir -p cache tools/env/ios-tools reports build/iphone-volumes
+          url="https://github.com/blacktop/ipsw/releases/download/v3.1.761/ipsw_3.1.761_macOS_arm64.tar.gz"
+          curl -fsSL --retry 5 --max-time 600 -o "cache/ipsw_3.1.761_macOS_arm64.tar.gz" "$url"
+          got=$(shasum -a 256 cache/ipsw_3.1.761_macOS_arm64.tar.gz | cut -d' ' -f1)
+          test "$got" = 5c2b714ac5dbb3f9487402766626a59304aa101d65c4ed1ded908f15bd55f816
+          tar -xzf cache/ipsw_3.1.761_macOS_arm64.tar.gz -C tools/env/ios-tools ipsw
+          chmod +x tools/env/ios-tools/ipsw
+          ./bin/host python tools/phone_inputs.py 2>&1 | tail -10
+          ./bin/host python tools/iphone_volumes.py 2>&1 | tail -30
+
+      - name: Symbolicate dyld_shared_cache_arm64e addresses
+        env:
+          ADDRESSES: ${{ inputs.addresses }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee reports/symbolicate-24A446.txt
+          import json, os, plistlib, re, subprocess, tomllib
+          from pathlib import Path
+          root = Path.cwd()
+          prof = root / 'src/UniXNU-ios/profiles/os/ios-27.0.1-24A446-v57ap/profile.toml'
+          spec = tomllib.loads(prof.read_text(encoding='utf-8'))['ipsw']
+          manifest = plistlib.loads((root / 'cache/iphone18_3-24A446/BuildManifest.plist').read_bytes())
+          ident = next(i for i in manifest['BuildIdentities']
+                       if i['Info'].get('DeviceClass') == spec['device_class']
+                       and int(str(i['ApChipID']), 0) == spec['chip_id']
+                       and int(str(i['ApBoardID']), 0) == spec['board_id']
+                       and i['Info'].get('RestoreBehavior') == 'Erase')
+          comp = ident['Manifest']['Cryptex1,SystemOS']['Info']['Path']
+          base = root / 'build/iphone-volumes/ipsw/24A446'
+          plain = base / Path(comp).name.replace('.aea', '')
+          print('SystemOS decrypted dmg:', plain, plain.stat().st_size if plain.exists() else 'MISSING', flush=True)
+          if not plain.is_file():
+              cands = sorted((p for p in base.glob('*.dmg') if p.is_file()), key=lambda p: p.stat().st_size)
+              print('available dmgs:', [(p.name, p.stat().st_size) for p in cands], flush=True)
+              assert len(cands) == 1, 'cannot identify SystemOS image'
+              plain = cands[0]
+          ipsw = str(root / 'tools/env/ios-tools/ipsw')
+          addrs = [a for a in re.split(r'[\s,]+', os.environ.get('ADDRESSES', '')) if a]
+
+          def attach(path):
+              last = None
+              for extra in ([], ['-imagekey', 'diskimage-class=CRawDiskImage']):
+                  r = subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-noautofsck',
+                                      *extra, '-plist', str(path)], capture_output=True, text=True)
+                  if r.returncode == 0:
+                      return plistlib.loads(r.stdout.encode('utf-8'))
+                  last = r.stderr
+              raise SystemExit('hdiutil attach failed: ' + (last or '')[-500:])
+
+          att = attach(plain)
+          ents = att.get('system-entities', [])
+          mount = next(Path(e['mount-point']) for e in ents if e.get('mount-point') and Path(e['mount-point']).is_dir())
+          whole = next(e['dev-entry'] for e in ents
+                       if e.get('dev-entry', '').startswith('/dev/disk') and e['dev-entry'].count('s') == 1)
+          try:
+              dscs = sorted(mount.rglob('dyld_shared_cache_arm64e'))
+              print('dyld caches:', [str(p) for p in dscs], flush=True)
+              assert dscs, 'no dyld_shared_cache_arm64e found'
+              dsc = dscs[0]
+              r = subprocess.run([ipsw, 'dyld', 'info', str(dsc)], capture_output=True, text=True)
+              print('== ipsw dyld info ==\n' + (r.stdout or r.stderr)[:3000], flush=True)
+              for addr in addrs:
+                  r = subprocess.run([ipsw, 'dyld', 'a2s', str(dsc), addr], capture_output=True, text=True)
+                  out = (r.stdout or r.stderr or '').strip()
+                  print(f'{addr}: {out}', flush=True)
+                  r2 = subprocess.run([ipsw, 'dyld', 'a2f', str(dsc), addr], capture_output=True, text=True)
+                  out2 = (r2.stdout or r2.stderr or '').strip()
+                  print(f'{addr} [a2f]: {out2}', flush=True)
+          finally:
+              subprocess.run(['hdiutil', 'detach', whole, '-force'], check=False)
+          print('DONE symbolicate', flush=True)
+          PY
+
+      - name: Upload symbolication result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbolicate-24a446
+          path: reports/symbolicate-24A446.txt
+          retention-days: 14
