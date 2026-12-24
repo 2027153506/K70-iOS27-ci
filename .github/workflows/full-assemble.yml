@@ -472,6 +472,21 @@ jobs:
           fi
           test -f build/iphone-volumes/verified/SystemOS.raw
           ./bin/host python tools/verify_volumes.py OS SystemOS 2>&1 | tail -20
+          ./bin/host python - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, str(Path('tools').resolve()))
+          from verify_stock import FOLDER
+          from iphone import BOARD
+          from diagnostic_kernel import S
+          b = Path('ci-inputs/k70-gpt-primary-original.bin').read_bytes()
+          FOLDER.mkdir(parents=True, exist_ok=True)
+          (FOLDER / 'sda-main.header').write_bytes(b[4096:8192])
+          (FOLDER / 'sda-main.entries').write_bytes(b[8192:12288])
+          S.mkdir(parents=True, exist_ok=True)
+          (S / 'RootLayout.h').write_bytes((BOARD / 'drivers/ShengUfs/RootLayout.h').read_bytes())
+          print('prepared GPT snapshot at', FOLDER, 'and staged', S)
+          PY
           ./bin/host python tools/root_medium.py 2>&1 | tee -a logs/stages/07a-root-medium.log
           rootfile=build/vermeer-v57ap/root-lab/vermeer-readonly.blocks
           sparse=build/vermeer-v57ap/root-lab/vermeer-root.sparse.img
