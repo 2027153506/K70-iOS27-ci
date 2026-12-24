@@ -187,7 +187,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p art/board
-          gh run download "${{ inputs.board_run }}" --repo "$GITHUB_REPOSITORY" --name k70-ios27-adapt-board --dir art/board
+          gh run download "${{ inputs.board_run }}" --repo "antisali996-dot/K70-iOS27-ci" --name k70-ios27-adapt-board --dir art/board
           echo "--- board ---"; ls -l art/board
           test ! -e art/seed && echo "No old seed artifact is restored: the Data seed is generated fresh below."
 
@@ -204,7 +204,7 @@ jobs:
           if [ -n "${{ inputs.addon_run }}" ]; then
           echo "===== reuse k70-fix-d4 GPU+VPU addon from run ${{ inputs.addon_run }} ====="
           mkdir -p art/addon build/vermeer-v57ap/full-bringup/gpu-addon-work
-          gh run download "${{ inputs.addon_run }}" --repo "$GITHUB_REPOSITORY" --name k70-ios27-full-images --dir art/addon
+          gh run download "${{ inputs.addon_run }}" --repo "antisali996-dot/K70-iOS27-ci" --name k70-ios27-full-images --dir art/addon
           for f in k70-fix-d4.gpuaddon k70-fix-d4-owner.trustcache k70-fix-d4-addon.json; do
             need "art/addon/$f"
             cp "art/addon/$f" build/vermeer-v57ap/full-bringup/gpu-addon-work/
@@ -458,6 +458,48 @@ jobs:
           test -d "$F/os-assets/BTAudioHALPlugin.driver"
           fi
 
+      - name: Build K70 iOS 27 root medium (SHNGROOT) and upload sparse image
+        if: contains(fromJSON('["inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
+        env:
+          K70_ROOT_KEY: ${{ secrets.K70_ROOT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p logs/stages
+          exec > >(tee -a logs/stages/07a-root-medium.log) 2>&1
+          test -f build/iphone-volumes/verified/OS.raw
+          if [ ! -f build/iphone-volumes/verified/SystemOS.raw ]; then
+            ./bin/host python tools/iphone_volumes.py 2>&1 | tail -20
+          fi
+          test -f build/iphone-volumes/verified/SystemOS.raw
+          ./bin/host python tools/verify_volumes.py OS SystemOS 2>&1 | tail -20
+          ./bin/host python tools/root_medium.py 2>&1 | tee -a logs/stages/07a-root-medium.log
+          rootfile=build/vermeer-v57ap/root-lab/vermeer-readonly.blocks
+          sparse=build/vermeer-v57ap/root-lab/vermeer-root.sparse.img
+          test -f "$rootfile"
+          ls -lh "$rootfile"
+          curl -fsSL --retry 3 -o /tmp/make-sparse-root-image.py https://raw.githubusercontent.com/qusno1/UniXNU-vermeer/main/scripts/make-sparse-root-image.py
+          ./bin/host python /tmp/make-sparse-root-image.py "$rootfile" "$sparse"
+          ls -lh "$sparse"
+          ( cd build/vermeer-v57ap/root-lab && sha256sum vermeer-root.sparse.img > vermeer-root.sparse.sha256 )
+          cat build/vermeer-v57ap/root-lab/vermeer-root.sparse.sha256
+          enc=build/vermeer-v57ap/root-lab/vermeer-root.sparse.enc
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:K70_ROOT_KEY -in "$sparse" -out "$enc"
+          ( cd build/vermeer-v57ap/root-lab && sha256sum vermeer-root.sparse.enc > vermeer-root.sparse.enc.sha256 )
+          ls -lh "$enc"
+          rm -f "$sparse" "$rootfile"
+          df -h /
+      - name: Upload K70 root sparse artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: k70-ios27-root-${{ github.run_id }}
+          path: |
+            build/vermeer-v57ap/root-lab/vermeer-root.sparse.enc
+            build/vermeer-v57ap/root-lab/vermeer-root.sparse.enc.sha256
+            build/vermeer-v57ap/root-lab/vermeer-root.sparse.sha256
+            reports/vermeer-root-medium.json
+            logs/stages/07a-root-medium.log
+          if-no-files-found: error
+          retention-days: 5
       - name: Generate and APFS-verify the fresh 15 GiB Data seed
         if: contains(fromJSON('["inputs","preflight","userspace","addon","reference","iphone","clt","diagnostic","uefi","build","pack"]'), inputs.stop_after)
         run: |
