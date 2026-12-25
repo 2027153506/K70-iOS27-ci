@@ -33,7 +33,7 @@ clone_pin vermeer-macos-reference https://github.com/yalei16/UniXNU-vermeer.git 
 clone_pin ios-vermeer-lab https://github.com/xyyyds0106/ios-vermeer-lab.git d1dcb06ff1d8fa57acc54051ae87d31c97e771db
 clone_pin goodix-vermeer https://github.com/Air-Alex/kernel_xiaomi_sm8550-modules.git d92dbc093c08af885d8a808a170a715c1c024312
 clone_pin lineage-vermeer-modules https://github.com/LineageOS/android_kernel_xiaomi_sm8550-modules.git 92a9fde479d3262da080cfd28bab0775b0da500a
-git -C src/uefi-vermeer submodule update --init --recursive || true
+git -C src/uefi-vermeer submodule update --init --recursive --depth 1 || true
 echo "=== Python env and deps ==="
 python3.11 -m venv tools/env
 ./bin/host python -m pip install --upgrade pip
