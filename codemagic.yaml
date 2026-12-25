@@ -1,0 +1,37 @@
+workflows:
+  author-preflight:
+    name: author-preflight
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: Probe macOS and Xcode
+        script: |
+          set -e
+          echo "=== host ==="
+          uname -a
+          uname -m
+          sw_vers
+          echo "=== xcode list ==="
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          echo "=== selected developer dir ==="
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+          echo "=== tools ==="
+          command -v brew || true
+          command -v python3.11 || true
+          command -v gh || true
+          echo "=== disk ==="
+          df -h /
+          echo "=== author input probe ==="
+          curl -sSL -o /tmp/K70MotionCurrent.h https://raw.githubusercontent.com/stakeswky/K70-iOS27/main/ports/vermeer-v57ap-live120/coremotion-overlay/K70MotionCurrent.h
+          wc -c /tmp/K70MotionCurrent.h
