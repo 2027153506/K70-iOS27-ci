@@ -1,0 +1,34 @@
+macos_instance:
+  image: ghcr.io/cirruslabs/macos-runner:sonoma
+
+task:
+  name: author-preflight
+  timeout_in: 15m
+  script: |
+    set -e
+    echo "=== host ==="
+    uname -a
+    sw_vers
+    uname -m
+    echo "=== xcode list ==="
+    ls -d /Applications/Xcode*.app 2>/dev/null || true
+    echo "=== select Xcode 26.3 if present ==="
+    if [ -d /Applications/Xcode_26.3.app/Contents/Developer ]; then
+      export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+    elif [ -d /Applications/Xcode_26.2.app/Contents/Developer ]; then
+      export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
+    fi
+    echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+    xcodebuild -version
+    xcrun --sdk iphoneos --show-sdk-version
+    xcrun --sdk iphoneos --show-sdk-path
+    clang --version | head -2
+    echo "=== tools ==="
+    command -v brew || true
+    command -v python3.11 || true
+    command -v gh || true
+    echo "=== disk ==="
+    df -h /
+    echo "=== author files ==="
+    curl -sSL -o /tmp/K70MotionCurrent.h https://raw.githubusercontent.com/stakeswky/K70-iOS27/main/ports/vermeer-v57ap-live120/coremotion-overlay/K70MotionCurrent.h
+    wc -c /tmp/K70MotionCurrent.h
