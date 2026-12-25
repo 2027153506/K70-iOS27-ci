@@ -39,8 +39,37 @@ python3.11 -m venv tools/env
 ./bin/host python -m pip install --upgrade pip
 ./bin/host python -m pip install -r tools/usb-requirements.txt
 ./bin/host python -m pip install PyYAML cryptography edk2-pytool-extensions edk2-pytool-library pefile GitPython rich
-echo "=== Inputs ==="
-./bin/host python tools/stock_inputs.py
+echo "=== Restore board/CI inputs ==="
+curl -fsSL -o /tmp/author-inputs.tar.gz "https://github.com/2027153506/K70-iOS27-ci/releases/download/author-build-inputs/author-inputs.tar.gz"
+tar -xzf /tmp/author-inputs.tar.gz -C .
+mkdir -p logs reports cache/dt build/reference
+mkdir -p build/vermeer-v57ap/payload
+mkdir -p build/vermeer-v57ap/day-bringup/ios27
+mkdir -p private/android/stock private/android/board-assets cache/stock-vermeer/RawFiles
+mkdir -p build/vermeer-v57ap/full-bringup/feeds build/vermeer-v57ap/full-bringup/fw/gpu
+mkdir -p build/vermeer-v57ap/full-bringup/os-assets build/vermeer-v57ap/full-bringup/m4-userspace build/vermeer-v57ap/full-bringup/m5-userspace
+mkdir -p build/vermeer-v57ap/full-bringup/gpu-addon-work
+cp art/board/build_vermeer-v57ap_vermeer-cn-firmware.dtb build/vermeer-v57ap/vermeer-cn-firmware.dtb
+cp art/board/build_vermeer-v57ap_vermeer-cn-hardware.dtb build/vermeer-v57ap/vermeer-cn-hardware.dtb
+cp art/board/reports_vermeer-board.json reports/vermeer-board.json
+cp art/board/reports_vermeer-uefi-memory.json reports/vermeer-uefi-memory.json
+cp art/board/reports_day-uefi-build.json reports/day-uefi-build.json
+cp art/board/ci-inputs_stock_merged.dtb private/android/stock/merged.dtb
+cp art/board/ci-inputs_stock-verification.json reports/stock-verification.json
+cp ci-inputs/live.dtb private/android/live.dtb
+cp ci-inputs/readback.json private/android/readback.json
+cp ci-inputs/stock-components.json reports/stock-components.json
+cp ci-inputs/board-assets/capture.json private/android/board-assets/capture.json
+cp ci-inputs/board-assets/host-verified.json private/android/board-assets/host-verified.json
+cp ci-inputs/RawFiles/* cache/stock-vermeer/RawFiles/
+DAYFV=build/vermeer-v57ap/day-bringup/uefi/firmware/Build/vermeerPkg/DEBUG_CLANGPDB/FV
+mkdir -p "$DAYFV"
+cp art/board/build_vermeer-v57ap_day-bringup_uefi_firmware_Build_vermeerPkg_DEBUG_CLANGPDB_FV_SILICIUM_UEFI.fd "$DAYFV/SILICIUM_UEFI.fd"
+EFI=build/vermeer-v57ap/day-bringup/uefi/firmware
+mkdir -p "$EFI"
+rsync -a --exclude=.git --exclude=__pycache__ src/uefi-vermeer/BootShim "$EFI/"
+rsync -a --exclude=.git --exclude=__pycache__ src/uefi-vermeer/Resources "$EFI/"
+cp art/addon/k70-fix-d4.gpuaddon art/addon/k70-fix-d4-owner.trustcache art/addon/k70-fix-d4-addon.json build/vermeer-v57ap/full-bringup/gpu-addon-work/echo "=== Inputs ==="
 ./bin/host python tools/phone_inputs.py
 echo "=== UEFI ==="
 ./bin/host python tools/full_build_uefi.py
