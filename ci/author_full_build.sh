@@ -8,7 +8,7 @@ echo "=== AUTHOR FULL BASELINE BUILD $(date -u +%FT%TZ) ==="
 echo "Xcode:"; xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version
 echo "Disk:"; df -h /
 echo "=== Homebrew deps ==="
-for pkg in llvm@22 lld@22 android-platform-tools libimobiledevice libusb python@3.11; do
+for pkg in llvm@22 lld@22 libusb python@3.11; do
   brew list --versions "$pkg" >/dev/null 2>&1 || brew install "$pkg"
 done
 echo "=== Clone author repo ==="
