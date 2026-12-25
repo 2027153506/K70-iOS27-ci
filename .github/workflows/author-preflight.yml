@@ -1,0 +1,39 @@
+name: author-preflight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Select Xcode 26.3 and inspect toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --find clang
+          clang --version | head -2
+      - name: Inspect disk and host tools
+        run: |
+          df -h /
+          ls -d /Applications/Xcode*
+          command -v brew || true
+          command -v python3.11 || true
+          command -v gh || true
+          command -v adb || true
+          du -sh ~/Library/Developer/CoreSimulator ~/Library/Caches/Homebrew /Applications/Xcode_16.4.app 2>/dev/null || true
+          uname -m
+      - name: Checkout author repo snapshot
+        uses: actions/checkout@v4
+        with:
+          repository: stakeswky/K70-iOS27
+          path: author
+          fetch-depth: 1
+      - name: List author build inputs
+        run: |
+          ls -l author/ports/vermeer-v57ap-live120 | head -30
+          test -f author/ports/vermeer-v57ap-live120/coremotion-overlay/K70MotionCurrent.h && echo overlay_has_motion_current=yes
+          for f in owner-live120-2224.txt src-r2-20261216-1149-cm171659-k3 ramfix-review.json survey-review.json; do if [ -e "author/ports/vermeer-v57ap-live120/$f" ]; then echo "present $f"; else echo "missing $f"; fi; done
