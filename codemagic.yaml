@@ -25,8 +25,12 @@ workflows:
     max_build_duration: 120
     environment:
       xcode: latest
-    scripts:
+    artifacts:
+      - k70-ci-author/source/full-out/*.img
+      - k70-ci-author/source/full-out/*.fat
+      - k70-ci-author/source/reports-out/*
+      - k70-ci-author/source/logs/stages/*.log    scripts:
       - name: Author full baseline build
         script: |
           set -e
-          bash ci/author_full_build.sh
+          bash ci/author_ci_replay.sh
