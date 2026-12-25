@@ -69,7 +69,8 @@ EFI=build/vermeer-v57ap/day-bringup/uefi/firmware
 mkdir -p "$EFI"
 rsync -a --exclude=.git --exclude=__pycache__ src/uefi-vermeer/BootShim "$EFI/"
 rsync -a --exclude=.git --exclude=__pycache__ src/uefi-vermeer/Resources "$EFI/"
-cp art/addon/k70-fix-d4.gpuaddon art/addon/k70-fix-d4-owner.trustcache art/addon/k70-fix-d4-addon.json build/vermeer-v57ap/full-bringup/gpu-addon-work/echo "=== Inputs ==="
+cp art/addon/k70-fix-d4.gpuaddon art/addon/k70-fix-d4-owner.trustcache art/addon/k70-fix-d4-addon.json build/vermeer-v57ap/full-bringup/gpu-addon-work/
+echo "=== Inputs ==="
 ./bin/host python tools/phone_inputs.py
 echo "=== UEFI ==="
 ./bin/host python tools/full_build_uefi.py
