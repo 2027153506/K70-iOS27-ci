@@ -22,7 +22,7 @@ workflows:
   author-full-build:
     name: author-full-build
     instance_type: mac_mini_m2
-    max_build_duration: 240
+    max_build_duration: 120
     environment:
       xcode: latest
     scripts:
