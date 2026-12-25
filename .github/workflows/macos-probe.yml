@@ -1,0 +1,20 @@
+name: macos-probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe macOS
+        run: |
+          uname -a
+          uname -m
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version || true
+          df -h /
+          sysctl -n machdep.cpu.brand_string || true
