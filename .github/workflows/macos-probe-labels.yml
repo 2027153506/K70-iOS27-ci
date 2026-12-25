@@ -1,0 +1,22 @@
+name: macos-probe-labels
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Probe macOS
+        run: |
+          uname -a
+          uname -m
+          sw_vers
+          xcodebuild -version || true
+          xcrun --sdk iphoneos --show-sdk-version || true
+          df -h /
